@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Start LoRa CSV Logger",
+      "type": "shell",
+      "command": "& \"${env:USERPROFILE}\\.platformio\\penv\\Scripts\\python.exe\" \"${workspaceFolder}\\tools\\serial_logger.py\"",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "Open Base Live Monitor",
+      "type": "shell",
+      "command": "& \"${env:USERPROFILE}\\.platformio\\penv\\Scripts\\platformio.exe\" device monitor -b 115200",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    }
+  ]
+}
