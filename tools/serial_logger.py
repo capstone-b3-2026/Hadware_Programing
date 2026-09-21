@@ -36,7 +36,6 @@ FIELDNAMES = [
     "satellites",
     "hdop",
     "rssi_dbm",
-    "snr_db",
     "missing_since_previous",
     "total_missing",
     "rtt_ms",
@@ -63,7 +62,7 @@ def select_port(requested: str | None) -> str:
 
 
 def parse_data(parts: list[str]) -> dict[str, str] | None:
-    if len(parts) != 20:
+    if len(parts) != 19:
         return None
 
     values = parts[1:]
@@ -87,9 +86,8 @@ def parse_data(parts: list[str]) -> dict[str, str] | None:
             "satellites": values[13],
             "hdop": values[14],
             "rssi_dbm": values[15],
-            "snr_db": values[16],
-            "missing_since_previous": values[17],
-            "total_missing": values[18],
+            "missing_since_previous": values[16],
+            "total_missing": values[17],
         }
     )
     return row
@@ -152,7 +150,7 @@ def main() -> int:
                             f"LIVE {row['node_name']} #{sequence} | "
                             f"Jalur {row['route']} | "
                             f"GPS {row['latitude']}, {row['longitude']} | "
-                            f"RSSI {row['rssi_dbm']} dBm | SNR {row['snr_db']} dB"
+                            f"RSSI {row['rssi_dbm']} dBm"
                         )
                         if key in pending:
                             write_row(writer, output_file, pending.pop(key)[1])

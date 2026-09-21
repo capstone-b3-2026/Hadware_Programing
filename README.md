@@ -2,9 +2,11 @@
 
 Workspace PlatformIO ini menyediakan tiga firmware:
 
-- **pendaki**: ESP32 + GPS + LoRa, Node ID 1;
+- **pendaki**: ESP32 + GPS + LoRa + layar OLED kecil, Node ID 1;
 - **base**: ESP32 + LoRa, menerima dan mencatat telemetri;
 - **relay**: ESP32 + LoRa, Relay ID 101, untuk memperpanjang jangkauan.
+
+Modul LoRa yang dipakai: **EBYTE E220-900T22D** (UART, chip LLCC68/SX1262) — lihat bagian wiring di bawah untuk detail pin.
 
 Saat ini, jika baru tersedia dua ESP32, gunakan firmware **pendaki** dan **base**. Firmware **relay** sudah disiapkan untuk ESP32 ketiga nanti.
 
@@ -19,46 +21,86 @@ Saat ini, jika baru tersedia dua ESP32, gunakan firmware **pendaki** dan **base*
 
 Pemilihan langsung/relay berlangsung otomatis dan tidak memerlukan tombol atau pengaturan pada pendaki. Paket menyimpan daftar Relay ID yang dilalui. Implementasi mendukung jalur berantai hingga empat relay.
 
-## Wiring LoRa pada pendaki, relay, dan base
+## Wiring LoRa dan sensor pada ESP32
 
-Konfigurasi ditujukan untuk ESP32 Dev Module/DevKit dan LoRa SX1276/SX1278.
+Modul LoRa yang dipakai adalah **EBYTE E220-900T22D** (chip LLCC68/SX1262), komunikasi **UART** (bukan SPI), dengan 2 pin mode (M0, M1) dan 1 pin status (AUX).
 
-| Pin LoRa | ESP32 | Fungsi |
-|---|---:|---|
-| VCC / 3.3V | 3V3 | Catu daya 3.3 V |
-| GND | GND | Ground bersama |
-| SCK | GPIO 18 | SPI clock |
-| MISO | GPIO 19 | LoRa ke ESP32 |
-| MOSI | GPIO 23 | ESP32 ke LoRa |
-| NSS / CS | GPIO 5 | SPI chip select |
-| RST / RESET | GPIO 14 | Reset LoRa |
-| DIO0 / G0 | GPIO 26 | Interrupt paket |
+**Board pendaki dan board base/relay adalah dua board fisik yang berbeda** (silkscreen/susunan pin beda), jadi pin LoRa-nya juga sengaja dibuat berbeda di `include/config.h` supaya masing-masing cocok dengan kolom yang sejajar 3V3/muat di satu sisi board itu. Firmware `platformio.ini` sudah otomatis memilih set pin yang benar sesuai role (`pendaki` vs `base`/`relay`) — tidak perlu diubah manual, cukup pastikan wiring fisiknya mengikuti tabel di section board masing-masing di bawah.
 
-Jangan memberi LoRa tegangan 5 V. Gunakan catu 3.3 V yang stabil, satukan GND, dan pasang antena yang sesuai sebelum menyalakan pemancar.
+Firmware mengatur M0/M1/AUX otomatis lewat library `EByte_LoRa_E220_Series_Library` — tidak perlu jumper/saklar manual.
 
-## Wiring GPS pada node pendaki
+### LoRa tetap butuh VCC dan GND sendiri walau ESP32 sudah tersambung USB-C?
 
-| Pin GPS | ESP32 pendaki | Keterangan |
-|---|---:|---|
-| TX | GPIO 16 / RX2 | Data GPS ke ESP32 |
-| RX | GPIO 17 / TX2 | Opsional |
-| GND | GND | Ground bersama |
-| VCC | Sesuai spesifikasi GPS | Periksa label modul |
+Ya, wajib tetap disambung. Kabel USB-C hanya memberi daya ke board ESP32 itu sendiri; tegangan itu baru tersedia keluar lewat pin **3V3**. Modul E220 adalah chip terpisah yang **tidak** ikut mendapat daya otomatis hanya karena ESP32 menyala — 3V3 dan GND ESP32 harus tetap dikabel manual ke VCC dan GND modul, kalau tidak firmware akan terus mencetak "GAGAL: modul LoRa tidak merespons".
 
-ESP32 tidak tahan sinyal logika 5 V. GPS dikonfigurasi pada 9600 baud. Pengambilan posisi pertama sebaiknya dilakukan di area terbuka.
+### Board pendaki (yang punya label RX2/TX2/RX0/TX0 — dua sisi dipakai)
+
+Board ini dipakai untuk node pendaki (tracker), dan boleh memakai **kedua sisi** karena butuh paling banyak pin (LoRa + GPS + OLED). Sisi kiri board (label): `3V3, GND, D15, D2, D4, RX2, TX2, D5, D18, D19, D21, RX0, TX0, D22, D23`. Sisi kanan (label): `VIN, GND, D13, D12, D14, D27, D26, D25, D33, D32, D35, D34, VN, VP, EN`.
+
+**LoRa (sisi kanan board pendaki):**
+
+| Pin modul E220 | Label di board pendaki | = GPIO |
+|---|---|---|
+| VCC | 3V3 (sisi kiri) | — |
+| GND | GND (sisi mana saja) | — |
+| TXD | **D35** | GPIO35 |
+| RXD | **D32** | GPIO32 |
+| AUX | **D34** | GPIO34 |
+| M0 | **D25** | GPIO25 |
+| M1 | **D33** | GPIO33 |
+
+**GPS (sisi kiri board pendaki, pakai UART2 bawaan):**
+
+| Pin GPS | Label di board pendaki | Penjelasan |
+|---|---|---|
+| TX | **RX2** (= GPIO16) | GPS → ESP32. **Wajib disambung.** |
+| RX | **TX2** (= GPIO17) | ESP32 → GPS. **Opsional, boleh tidak disambung** — firmware tidak pernah kirim apa pun ke GPS. |
+| GND | GND | Satu jalur ground. |
+| VCC | sesuai spesifikasi modul | Cek label modul: 3.3 V atau 5 V. |
+
+ESP32 tidak tahan sinyal 5 V. Jika GPS berkomunikasi di level 5 V, pasang level shifter pada jalur TX GPS sebelum masuk ke pin RX2.
+
+**Layar OLED I2C (sisi kiri board pendaki):**
+
+| Pin layar | Label di board pendaki | = GPIO |
+|---|---|---|
+| GND | GND | — |
+| VDD/VCC | 3V3 | — |
+| SDA | **D22** | GPIO22 |
+| SCL | **D23** | GPIO23 |
+
+Layar menampilkan nomor paket terkirim, koordinat/status GPS, satelit+HDOP, dan hasil ACK terakhir (RTT, RSSI, jalur). Alamat I2C default `0x3C` (`OLED_I2C_ADDRESS` di `config.h`, coba `0x3D` kalau tidak menyala). Bersifat aksesori — kalau tidak terdeteksi, firmware tetap jalan tanpa layar.
+
+### Board base (hanya satu sisi, sejajar 3V3)
+
+Board ini dipakai untuk node base, dan **hanya memakai satu kolom pin yang sama dengan 3V3** (base cuma butuh LoRa, tidak butuh GPS/layar, jadi cukup satu sisi). Di kolom ini nomor GPIO-nya **beda dari board pendaki** — board base bukan board yang sama fisiknya.
+
+| Pin modul E220 | Label di kolom 3V3 | = GPIO |
+|---|---|---|
+| VCC | 3V3 (paling atas) | — |
+| GND | GND (di kolom yang sama) | — |
+| TXD | **D18** | GPIO18 |
+| RXD | **D5** | GPIO5 |
+| AUX | **D19** | GPIO19 |
+| M0 | **D16** | GPIO16 |
+| M1 | **D17** | GPIO17 |
+
+Board ini beda fisik dari board pendaki, jadi GPIO LoRa-nya juga beda (18/5/19/16/17 di sini, vs 35/32/34/25/33 di board pendaki) — firmware `base` di `platformio.ini` sudah otomatis memakai set pin yang benar untuk board ini. Node base disambungkan ke PC lewat USB untuk Serial Monitor/CSV Logger.
+
+### Node relay (ESP32 + LoRa)
+
+Firmware `relay` memakai set pin GPIO yang sama dengan `base` (TXD→D18, RXD→D5, AUX→D19, M0→D16, M1→D17 di kolom sejajar 3V3), dengan asumsi board relay nanti sejenis dengan board base. Kalau ternyata board relay fisiknya beda (mis. sama seperti board pendaki, yang labelnya RX2/TX2), pin di `include/config.h` bagian `#else` (blok base/relay) perlu disesuaikan lagi. Relay tidak butuh GPS, layar, maupun koneksi USB permanen setelah firmware ter-upload — cukup catu daya (baterai/power bank) dan antena LoRa.
 
 ## Konfigurasi radio
 
 Nilai radio berada di `include/config.h` dan wajib sama pada semua node:
 
-- frekuensi 923 MHz;
-- spreading factor 7;
-- bandwidth 125 kHz;
-- coding rate 4/5;
-- sync word `0x34`;
-- daya pancar 17 dBm.
+- kanal `LORA_CHANNEL` (menentukan frekuensi aktual — nilai sebenarnya tercetak di Serial Monitor saat boot, mis. `868.125MHz`, sesuaikan sampai jatuh di pita frekuensi yang diizinkan di lokasi pemakaian, mis. 920-925 MHz untuk Indonesia);
+- baud UART ke modul: 9600 bps;
+- air data rate: 2.4 kbps (`AIR_DATA_RATE_010_24`, prioritas jangkauan di atas kecepatan);
+- daya pancar 17 dBm (`POWER_17`, opsi lain 22/13/10 dBm).
 
-Sesuaikan `LORA_FREQUENCY_HZ` dengan band yang tertulis pada modul dan aturan yang berlaku di lokasi penggunaan.
+Sesuaikan `LORA_CHANNEL` dan `LORA_TX_POWER` di `include/config.h` dengan aturan pita frekuensi dan daya pancar yang berlaku di lokasi penggunaan.
 
 ## Build
 
@@ -109,7 +151,6 @@ Contoh penerimaan langsung:
 ========== Pendaki A [ID 1] | PAKET #12 ==========
 Jalur            : LANGSUNG (0 relay)
 RSSI             : -72 dBm
-SNR              : 8.50 dB
 ```
 
 Contoh melalui relay:
@@ -118,8 +159,9 @@ Contoh melalui relay:
 ========== Pendaki A [ID 1] | PAKET #13 ==========
 Jalur            : R101 (1 relay)
 RSSI             : -84 dBm
-SNR              : 5.25 dB
 ```
+
+Catatan: modul E220 (LLCC68/SX1262) hanya mengeluarkan nilai RSSI, tidak ada SNR seperti modul SX127x lama.
 
 Base juga menampilkan koordinat, tautan Google Maps, waktu GPS, ketinggian, kecepatan, satelit, HDOP, packet loss, RTT, dan estimasi waktu satu arah.
 
@@ -140,7 +182,7 @@ Kolom CSV mencakup:
 - jumlah hop relay;
 - waktu PC dan GPS;
 - koordinat, ketinggian, kecepatan, satelit, dan HDOP;
-- RSSI, SNR, packet loss, RTT, dan estimasi waktu satu arah.
+- RSSI, packet loss, RTT, dan estimasi waktu satu arah.
 
 Serial Monitor dan CSV Logger tidak boleh dijalankan bersamaan karena satu port COM hanya dapat dibuka oleh satu program.
 

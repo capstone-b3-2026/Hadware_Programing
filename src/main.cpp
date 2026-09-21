@@ -1,6 +1,5 @@
 #include <Arduino.h>
-#include <LoRa.h>
-#include <SPI.h>
+#include <LoRa_E220.h>
 #include <math.h>
 #include <string.h>
 
@@ -9,6 +8,9 @@
 
 #if defined(NODE_ROLE_TRACKER)
 #include <TinyGPSPlus.h>
+#include <Wire.h>
+#include <Adafruit_GFX.h>
+#include <Adafruit_SSD1306.h>
 #endif
 
 #ifndef LED_BUILTIN
@@ -21,6 +23,16 @@ using namespace RadioProtocol;
 
 constexpr size_t RECEIVE_BUFFER_SIZE = 160;
 bool loraReady = false;
+
+// Modul LoRa EBYTE E220-900T22D bicara lewat UART (bukan SPI). Dipetakan ke
+// UART1 ESP32 lewat GPIO matrix sehingga bisa memakai pin bebas di config.h.
+HardwareSerial loraSerial(1);
+// Perhatian: konstruktor library ini menamai parameter pertama "txE220pin" tapi
+// artinya pin ESP32 yang tersambung ke jalur TX E220 (jadi pin RX di sisi ESP32),
+// dan parameter kedua "rxE220pin" adalah pin ESP32 yang tersambung ke jalur RX
+// E220 (pin TX di sisi ESP32). Urutan sebenarnya: (pin RX ESP32, pin TX ESP32, ...).
+LoRa_E220 e220(LORA_RX_PIN, LORA_TX_PIN, &loraSerial, LORA_AUX_PIN, LORA_M0_PIN,
+               LORA_M1_PIN, LORA_UART_BAUD_RATE);
 
 void formatNodeLabel(uint16_t nodeId, char *buffer, size_t bufferSize) {
   if (nodeId >= 1 && nodeId <= 26) {
@@ -60,68 +72,81 @@ bool routeContains(const uint16_t *route, uint8_t routeLength, uint16_t id) {
 }
 
 bool initializeLoRa() {
-  Serial.println("Mencoba menghubungkan modul LoRa...");
-  SPI.begin(LORA_SCK_PIN, LORA_MISO_PIN, LORA_MOSI_PIN, LORA_SS_PIN);
-  LoRa.setPins(LORA_SS_PIN, LORA_RST_PIN, LORA_DIO0_PIN);
-
-  if (!LoRa.begin(LORA_FREQUENCY_HZ)) {
-    Serial.println("GAGAL: LoRa tidak terdeteksi. Periksa kabel dan catu daya.");
+  Serial.println("Mencoba menghubungkan modul LoRa E220...");
+  if (!e220.begin()) {
+    Serial.println(
+        "GAGAL: modul LoRa tidak merespons. Periksa kabel VCC/GND/TXD/RXD/M0/M1/AUX.");
     return false;
   }
 
-  LoRa.setSyncWord(LORA_SYNC_WORD);
-  LoRa.setSpreadingFactor(LORA_SPREADING_FACTOR);
-  LoRa.setSignalBandwidth(LORA_SIGNAL_BANDWIDTH);
-  LoRa.setCodingRate4(LORA_CODING_RATE_DENOMINATOR);
-  LoRa.setPreambleLength(LORA_PREAMBLE_LENGTH);
-  LoRa.setTxPower(LORA_TX_POWER_DBM);
-  LoRa.enableCrc();
-  LoRa.receive();
+  ResponseStructContainer configResult = e220.getConfiguration();
+  if (configResult.status.code != E220_SUCCESS) {
+    Serial.printf("GAGAL membaca konfigurasi LoRa: %s\n",
+                  configResult.status.getResponseDescription().c_str());
+    configResult.close();
+    return false;
+  }
 
-  Serial.printf("LoRa siap: %.3f MHz, SF%d, BW %ld Hz, CR 4/%d\n",
-                LORA_FREQUENCY_HZ / 1000000.0,
-                LORA_SPREADING_FACTOR,
-                LORA_SIGNAL_BANDWIDTH,
-                LORA_CODING_RATE_DENOMINATOR);
+  Configuration configuration = *reinterpret_cast<Configuration *>(configResult.data);
+  configResult.close();
+
+  configuration.ADDH = LORA_ADDRESS_HIGH;
+  configuration.ADDL = LORA_ADDRESS_LOW;
+  configuration.CHAN = LORA_CHANNEL;
+  configuration.SPED.uartBaudRate = UART_BPS_9600;
+  configuration.SPED.uartParity = MODE_00_8N1;
+  configuration.SPED.airDataRate = AIR_DATA_RATE_010_24;
+  configuration.OPTION.subPacketSetting = SPS_200_00;
+  configuration.OPTION.RSSIAmbientNoise = RSSI_AMBIENT_NOISE_DISABLED;
+  configuration.OPTION.transmissionPower = LORA_TX_POWER;
+  configuration.TRANSMISSION_MODE.fixedTransmission = FT_TRANSPARENT_TRANSMISSION;
+  configuration.TRANSMISSION_MODE.enableRSSI = RSSI_ENABLED;
+  configuration.TRANSMISSION_MODE.enableLBT = LBT_DISABLED;
+  configuration.TRANSMISSION_MODE.WORPeriod = WOR_2000_011;
+
+  ResponseStatus setResult =
+      e220.setConfiguration(configuration, WRITE_CFG_PWR_DWN_SAVE);
+  if (setResult.code != E220_SUCCESS) {
+    Serial.printf("GAGAL menulis konfigurasi LoRa: %s\n",
+                  setResult.getResponseDescription().c_str());
+    return false;
+  }
+
+  e220.setMode(MODE_0_NORMAL);
+
+  Serial.printf("LoRa siap: %s, baud UART %lu\n",
+                configuration.getChannelDescription().c_str(),
+                static_cast<unsigned long>(LORA_UART_BAUD_RATE));
   return true;
 }
 
 bool sendBinaryPacket(const void *packet, size_t packetSize) {
-  LoRa.idle();
-  if (LoRa.beginPacket() == 0) {
-    LoRa.receive();
-    return false;
-  }
-
-  const size_t written = LoRa.write(
-      static_cast<const uint8_t *>(packet), packetSize);
-  const int result = LoRa.endPacket();
-  LoRa.receive();
-  return written == packetSize && result == 1;
+  const ResponseStatus result = e220.sendMessage(packet, static_cast<uint8_t>(packetSize));
+  return result.code == E220_SUCCESS;
 }
 
+// Modul E220 menambahkan satu byte RSSI mentah di akhir setiap paket yang
+// diterima (TRANSMISSION_MODE.enableRSSI diaktifkan di initializeLoRa()).
+// dBm = byte - 256, sesuai konvensi modul EBYTE.
 bool receiveBinaryPacket(uint8_t *buffer, size_t capacity, size_t &receivedSize,
-                         int &rssi, float &snr) {
-  const int packetSize = LoRa.parsePacket();
-  if (packetSize <= 0) {
+                         int &rssi) {
+  if (loraSerial.available() <= 0) {
     return false;
   }
-
-  rssi = LoRa.packetRssi();
-  snr = LoRa.packetSnr();
-  if (static_cast<size_t>(packetSize) > capacity) {
-    while (LoRa.available()) {
-      LoRa.read();
-    }
-    Serial.printf("Paket %d byte terlalu besar dan diabaikan.\n", packetSize);
-    return false;
-  }
+  delay(LORA_RECEIVE_SETTLE_MS);
 
   receivedSize = 0;
-  while (LoRa.available() && receivedSize < capacity) {
-    buffer[receivedSize++] = static_cast<uint8_t>(LoRa.read());
+  while (loraSerial.available() && receivedSize < capacity) {
+    buffer[receivedSize++] = static_cast<uint8_t>(loraSerial.read());
   }
-  return receivedSize == static_cast<size_t>(packetSize);
+  if (receivedSize == 0) {
+    return false;
+  }
+
+  const uint8_t rssiByte = buffer[receivedSize - 1];
+  rssi = static_cast<int>(rssiByte) - 256;
+  receivedSize -= 1;
+  return true;
 }
 
 bool readAndValidateHeader(const uint8_t *buffer, size_t size,
@@ -139,6 +164,9 @@ TinyGPSPlus gps;
 HardwareSerial gpsSerial(2);
 uint32_t nextSequence = 1;
 uint32_t lastSendTime = 0;
+
+Adafruit_SSD1306 display(OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, &Wire, -1);
+bool displayReady = false;
 
 void feedGpsParser() {
   while (gpsSerial.available()) {
@@ -218,6 +246,50 @@ void printTrackerPacket(const DataPacket &packet) {
   }
 }
 
+void initializeDisplay() {
+  Wire.begin(OLED_SDA_PIN, OLED_SCL_PIN);
+  displayReady = display.begin(SSD1306_SWITCHCAPVCC, OLED_I2C_ADDRESS);
+  if (!displayReady) {
+    Serial.println("Layar OLED tidak terdeteksi; melanjutkan tanpa layar.");
+    return;
+  }
+  display.clearDisplay();
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(0, 0);
+  display.println("Menunggu GPS & LoRa...");
+  display.display();
+}
+
+void updateTrackerDisplay(const DataPacket &packet, bool ackReceived,
+                          uint32_t rttMs, int ackRssi, const char *routeLabel) {
+  if (!displayReady) {
+    return;
+  }
+  char nodeLabel[24];
+  formatNodeLabel(packet.nodeId, nodeLabel, sizeof(nodeLabel));
+
+  display.clearDisplay();
+  display.setCursor(0, 0);
+  display.printf("%s TX#%lu\n", nodeLabel, static_cast<unsigned long>(packet.sequence));
+
+  if (packet.gpsFlags & LocationValid) {
+    display.printf("%.5f,%.5f\n", packet.latitudeE7 / 1.0e7, packet.longitudeE7 / 1.0e7);
+  } else {
+    display.println("GPS: belum fix");
+  }
+  display.printf("Sat:%u HDOP:%.1f\n", packet.satellites, packet.hdopCenti / 100.0);
+
+  if (ackReceived) {
+    display.printf("ACK %s\n", routeLabel);
+    display.printf("RTT %lums RSSI%d\n", static_cast<unsigned long>(rttMs), ackRssi);
+  } else {
+    display.println("ACK timeout");
+  }
+
+  display.display();
+}
+
 void sendTimingReport(uint32_t sequence, uint32_t rttMs,
                       const AckPacket &ack) {
   delay(LORA_TIMING_REPORT_DELAY_MS);
@@ -235,16 +307,16 @@ void sendTimingReport(uint32_t sequence, uint32_t rttMs,
   }
 }
 
-void waitForAck(uint32_t sequence, uint32_t sendStartedAt) {
+void waitForAck(const DataPacket &packet, uint32_t sendStartedAt) {
   uint8_t buffer[RECEIVE_BUFFER_SIZE];
   const uint32_t waitStartedAt = millis();
+  const uint32_t sequence = packet.sequence;
 
   while (millis() - waitStartedAt < LORA_ACK_TIMEOUT_MS) {
     feedGpsParser();
     size_t size = 0;
     int rssi = 0;
-    float snr = 0.0F;
-    if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi, snr)) {
+    if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi)) {
       delay(1);
       continue;
     }
@@ -265,10 +337,10 @@ void waitForAck(uint32_t sequence, uint32_t sendStartedAt) {
     const uint32_t rttMs = millis() - sendStartedAt;
     char routeLabel[40];
     formatRoute(ack.route, ack.routeLength, routeLabel, sizeof(routeLabel));
-    Serial.printf("ACK diterima melalui %s | RSSI %d dBm | SNR %.2f dB\n",
-                  routeLabel, rssi, snr);
+    Serial.printf("ACK diterima melalui %s | RSSI %d dBm\n", routeLabel, rssi);
     Serial.printf("RTT %lu ms, perkiraan satu arah %.1f ms\n",
                   static_cast<unsigned long>(rttMs), rttMs / 2.0);
+    updateTrackerDisplay(packet, true, rttMs, rssi, routeLabel);
     sendTimingReport(sequence, rttMs, ack);
     return;
   }
@@ -276,6 +348,7 @@ void waitForAck(uint32_t sequence, uint32_t sendStartedAt) {
   Serial.printf("ACK #%lu tidak diterima dalam %lu ms.\n",
                 static_cast<unsigned long>(sequence),
                 static_cast<unsigned long>(LORA_ACK_TIMEOUT_MS));
+  updateTrackerDisplay(packet, false, 0, 0, "");
 }
 
 void transmitGpsData() {
@@ -288,7 +361,7 @@ void transmitGpsData() {
     return;
   }
   digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-  waitForAck(sequence, sendStartedAt);
+  waitForAck(packet, sendStartedAt);
 }
 
 #elif defined(NODE_ROLE_BASE)
@@ -354,7 +427,7 @@ void printGpsData(const DataPacket &packet) {
 }
 
 void emitCsvData(const DataPacket &packet, uint32_t baseReceivedAtMs,
-                 int rssi, float snr, uint32_t missingSincePrevious,
+                 int rssi, uint32_t missingSincePrevious,
                  uint32_t totalMissingPackets) {
   char gpsUtc[24] = "-";
   char nodeLabel[24];
@@ -368,7 +441,7 @@ void emitCsvData(const DataPacket &packet, uint32_t baseReceivedAtMs,
   }
 
   Serial.printf(
-      "CSV_DATA,%lu,%u,%s,%s,%u,%lu,%lu,%u,%s,%.7f,%.7f,%.2f,%.2f,%u,%.2f,%d,%.2f,%lu,%lu\n",
+      "CSV_DATA,%lu,%u,%s,%s,%u,%lu,%lu,%u,%s,%.7f,%.7f,%.2f,%.2f,%u,%.2f,%d,%lu,%lu\n",
       static_cast<unsigned long>(packet.sequence),
       packet.nodeId,
       nodeLabel,
@@ -385,7 +458,6 @@ void emitCsvData(const DataPacket &packet, uint32_t baseReceivedAtMs,
       packet.satellites,
       packet.hdopCenti / 100.0,
       rssi,
-      snr,
       static_cast<unsigned long>(missingSincePrevious),
       static_cast<unsigned long>(totalMissingPackets));
 }
@@ -405,7 +477,7 @@ void sendAck(const DataPacket &data) {
   }
 }
 
-void handleDataPacket(const uint8_t *buffer, size_t size, int rssi, float snr) {
+void handleDataPacket(const uint8_t *buffer, size_t size, int rssi) {
   if (size != sizeof(DataPacket)) {
     return;
   }
@@ -448,7 +520,6 @@ void handleDataPacket(const uint8_t *buffer, size_t size, int rssi, float snr) {
   Serial.printf("Jalur            : %s (%u relay)\n",
                 routeLabel, packet.routeLength);
   Serial.printf("RSSI             : %d dBm\n", rssi);
-  Serial.printf("SNR              : %.2f dB\n", snr);
   Serial.printf("Diterima uptime  : %lu ms\n",
                 static_cast<unsigned long>(baseReceivedAtMs));
   if (missingSincePrevious > 0) {
@@ -460,7 +531,7 @@ void handleDataPacket(const uint8_t *buffer, size_t size, int rssi, float snr) {
   }
   printGpsData(packet);
   Serial.println("Waktu perjalanan : menunggu laporan RTT dari tracker...");
-  emitCsvData(packet, baseReceivedAtMs, rssi, snr, missingSincePrevious,
+  emitCsvData(packet, baseReceivedAtMs, rssi, missingSincePrevious,
               state != nullptr ? state->totalMissingPackets : 0);
 
   if (state != nullptr) {
@@ -505,8 +576,7 @@ void receiveAtBase() {
   uint8_t buffer[RECEIVE_BUFFER_SIZE];
   size_t size = 0;
   int rssi = 0;
-  float snr = 0.0F;
-  if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi, snr)) {
+  if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi)) {
     return;
   }
   PacketHeader header{};
@@ -515,7 +585,7 @@ void receiveAtBase() {
     return;
   }
   if (header.type == PacketType::Data) {
-    handleDataPacket(buffer, size, rssi, snr);
+    handleDataPacket(buffer, size, rssi);
   } else if (header.type == PacketType::Timing) {
     handleTimingPacket(buffer, size);
   }
@@ -558,7 +628,7 @@ RelayCacheEntry *allocateRelayEntry() {
   return oldest;
 }
 
-void handleRelayData(const uint8_t *buffer, size_t size, int rssi, float snr) {
+void handleRelayData(const uint8_t *buffer, size_t size, int rssi) {
   if (size != sizeof(DataPacket)) {
     return;
   }
@@ -586,8 +656,8 @@ void handleRelayData(const uint8_t *buffer, size_t size, int rssi, float snr) {
 
   char nodeLabel[24];
   formatNodeLabel(packet.nodeId, nodeLabel, sizeof(nodeLabel));
-  Serial.printf("Dengar %s #%lu | RSSI %d | SNR %.2f; tunggu ACK base.\n",
-                nodeLabel, static_cast<unsigned long>(packet.sequence), rssi, snr);
+  Serial.printf("Dengar %s #%lu | RSSI %d; tunggu ACK base.\n",
+                nodeLabel, static_cast<unsigned long>(packet.sequence), rssi);
 }
 
 void handleRelayAck(const uint8_t *buffer, size_t size) {
@@ -652,8 +722,7 @@ void receiveAtRelay() {
   uint8_t buffer[RECEIVE_BUFFER_SIZE];
   size_t size = 0;
   int rssi = 0;
-  float snr = 0.0F;
-  if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi, snr)) {
+  if (!receiveBinaryPacket(buffer, sizeof(buffer), size, rssi)) {
     return;
   }
   PacketHeader header{};
@@ -661,7 +730,7 @@ void receiveAtRelay() {
     return;
   }
   if (header.type == PacketType::Data) {
-    handleRelayData(buffer, size, rssi, snr);
+    handleRelayData(buffer, size, rssi);
   } else if (header.type == PacketType::Ack) {
     handleRelayAck(buffer, size);
   } else if (header.type == PacketType::Timing) {
@@ -715,6 +784,7 @@ void setup() {
   gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, GPS_RX_PIN, GPS_TX_PIN);
   Serial.printf("GPS UART2: RX=%d, TX=%d, baud=%d\n",
                 GPS_RX_PIN, GPS_TX_PIN, GPS_BAUD_RATE);
+  initializeDisplay();
 #elif defined(NODE_ROLE_RELAY)
   Serial.printf("\n=== NODE RELAY [ID %d]: LoRa store-and-forward ===\n", RELAY_ID);
 #elif defined(NODE_ROLE_BASE)
