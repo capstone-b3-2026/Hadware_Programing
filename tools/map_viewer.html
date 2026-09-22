@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Peta Pendaki - LoRa GPS</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+  #app { display: flex; height: 100%; flex-direction: column; }
+  header {
+    padding: 10px 14px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--panel-border);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 16px; margin: 0; margin-right: auto; font-weight: 600; }
+  #status { font-size: 12px; color: var(--muted); }
+  label.toggle { font-size: 12px; color: var(--muted); display: flex; align-items: center; gap: 5px; cursor: pointer; }
+  main { flex: 1; display: flex; min-height: 0; }
+  #map { flex: 1; }
+  #sidebar {
+    width: 260px;
+    background: var(--panel);
+    border-left: 1px solid var(--panel-border);
+    overflow-y: auto;
+    padding: 10px;
+    flex-shrink: 0;
+  }
+  #sidebar h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin: 4px 0 8px; }
+  .node-card {
+    background: #0f172a;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+    cursor: pointer;
+  }
+  .node-card.active { border-color: var(--accent); }
+  .node-card .name { font-weight: 600; font-size: 13px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
+  .node-card .row { font-size: 11px; color: var(--muted); margin-top: 3px; }
+  .empty { color: var(--muted); font-size: 12px; padding: 12px 4px; line-height: 1.6; }
+  .leaflet-popup-content { font-size: 12px; line-height: 1.5; }
+  .leaflet-popup-content b { display: inline-block; min-width: 78px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>🗺️ Peta Pendaki (LoRa GPS)</h1>
+    <span id="status">Menghubungkan ke server lokal...</span>
+    <label class="toggle"><input type="checkbox" id="followLatest" checked> ikuti titik terbaru</label>
+  </header>
+  <main>
+    <div id="map"></div>
+    <div id="sidebar">
+      <h2>Node terdeteksi</h2>
+      <div id="nodeList"><div class="empty">Menunggu data dari <code>tools/serial_logger.py</code>. Halaman ini otomatis diperbarui setiap 2 detik, tidak perlu pilih file apa pun.</div></div>
+    </div>
+  </main>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+'use strict';
+
+const PALETTE = ['#38bdf8', '#f97316', '#a3e635', '#f472b6', '#facc15', '#c084fc', '#2dd4bf'];
+const colorForNode = (id) => PALETTE[Math.abs(hashCode(id)) % PALETTE.length];
+function hashCode(s) {
+  let h = 0;
+  for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+const map = L.map('map').setView([-2.5, 118], 5); // default: tengah Indonesia
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+  maxZoom: 19,
+  attribution: '&copy; OpenStreetMap contributors',
+}).addTo(map);
+
+const nodes = new Map(); // node_id -> { name, color, points: [...], marker, line }
+
+const statusEl = document.getElementById('status');
+const nodeListEl = document.getElementById('nodeList');
+const followEl = document.getElementById('followLatest');
+
+function fmt(v, unit) {
+  if (v === undefined || v === null || v === '') return '-';
+  return unit ? `${v} ${unit}` : v;
+}
+
+function popupHtml(row) {
+  const waktu = row.gps_utc || row.pc_received_utc || '-';
+  return `
+    <b>Node</b> ${row.node_name} (ID ${row.node_id})<br>
+    <b>Paket</b> #${row.sequence}<br>
+    <b>Jalur</b> ${fmt(row.route)} (${fmt(row.relay_hops)} relay)<br>
+    <b>Waktu</b> ${waktu}<br>
+    <b>Ketinggian</b> ${fmt(row.altitude_m, 'm')}<br>
+    <b>Kecepatan</b> ${fmt(row.speed_kph, 'km/jam')}<br>
+    <b>Satelit/HDOP</b> ${fmt(row.satellites)} / ${fmt(row.hdop)}<br>
+    <b>RSSI</b> ${fmt(row.rssi_dbm, 'dBm')}<br>
+    <b>Jarak antar-paket</b> ${fmt(row.inter_arrival_ms, 'ms')}<br>
+    <b>RTT</b> ${fmt(row.rtt_ms, 'ms')}
+  `;
+}
+
+function applyRows(rows) {
+  let latestLatLng = null;
+  for (const row of rows) {
+    const lat = parseFloat(row.latitude);
+    const lon = parseFloat(row.longitude);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
+
+    const id = row.node_id || row.node_name || 'unknown';
+    let node = nodes.get(id);
+    if (!node) {
+      const color = colorForNode(id);
+      node = {
+        name: row.node_name || `Node ${id}`,
+        color,
+        points: [],
+        seenSeq: new Set(),
+        line: L.polyline([], { color, weight: 3, opacity: 0.7 }).addTo(map),
+        marker: L.circleMarker([lat, lon], { radius: 7, color, fillColor: color, fillOpacity: 0.9 }).addTo(map),
+      };
+      nodes.set(id, node);
+    }
+
+    const dedupeKey = row.sequence + '|' + row.pc_received_utc;
+    if (node.seenSeq.has(dedupeKey)) continue;
+    node.seenSeq.add(dedupeKey);
+
+    node.points.push([lat, lon]);
+    node.line.setLatLngs(node.points);
+    node.marker.setLatLng([lat, lon]);
+    node.marker.bindPopup(popupHtml(row));
+    node.lastRow = row;
+    latestLatLng = [lat, lon];
+  }
+  renderSidebar();
+  if (latestLatLng && followEl.checked) {
+    map.panTo(latestLatLng, { animate: true });
+  } else if (nodes.size > 0 && !applyRows.didFit) {
+    fitAll();
+    applyRows.didFit = true;
+  }
+}
+
+function fitAll() {
+  const all = [];
+  for (const node of nodes.values()) all.push(...node.points);
+  if (all.length > 0) map.fitBounds(all, { padding: [30, 30] });
+}
+
+function renderSidebar() {
+  if (nodes.size === 0) return;
+  nodeListEl.innerHTML = '';
+  for (const [id, node] of nodes) {
+    const row = node.lastRow || {};
+    const el = document.createElement('div');
+    el.className = 'node-card';
+    el.innerHTML = `
+      <div class="name"><span class="dot" style="background:${node.color}"></span>${node.name} <span style="color:var(--muted); font-weight:400">#${id}</span></div>
+      <div class="row">Paket #${fmt(row.sequence)} &middot; ${fmt(row.route)}</div>
+      <div class="row">RSSI ${fmt(row.rssi_dbm,'dBm')} &middot; Sat ${fmt(row.satellites)}</div>
+      <div class="row">Jarak antar-paket ${fmt(row.inter_arrival_ms,'ms')}</div>
+      <div class="row">${row.gps_utc || row.pc_received_utc || ''}</div>
+    `;
+    el.onclick = () => {
+      const last = node.points[node.points.length - 1];
+      if (last) map.setView(last, Math.max(map.getZoom(), 15));
+      node.marker.openPopup();
+    };
+    nodeListEl.appendChild(el);
+  }
+}
+
+let pollCount = 0;
+const POLL_INTERVAL_MS = 2000;
+
+async function pollData() {
+  pollCount++;
+  try {
+    const res = await fetch('/data.json', { cache: 'no-store' });
+    if (!res.ok) throw new Error(`Server membalas HTTP ${res.status}`);
+    const rows = await res.json();
+    applyRows(rows);
+    const now = new Date().toLocaleTimeString('id-ID');
+    statusEl.textContent = `🟢 Live · ${rows.length} baris diterima · dicek pukul ${now} (poll #${pollCount})`;
+    statusEl.style.color = '';
+  } catch (err) {
+    console.error(err);
+    const now = new Date().toLocaleTimeString('id-ID');
+    statusEl.textContent = `🔴 Tidak bisa terhubung ke tools/serial_logger.py (poll #${pollCount}, ${now}): ${err.message}. Pastikan script itu masih berjalan.`;
+    statusEl.style.color = '#f87171';
+  }
+}
+
+pollData();
+setInterval(pollData, POLL_INTERVAL_MS);
+</script>
+</body>
+</html>

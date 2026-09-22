@@ -163,7 +163,6 @@ bool readAndValidateHeader(const uint8_t *buffer, size_t size,
 TinyGPSPlus gps;
 HardwareSerial gpsSerial(2);
 uint32_t nextSequence = 1;
-uint32_t lastSendTime = 0;
 
 Adafruit_SSD1306 display(OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, &Wire, -1);
 bool displayReady = false;
@@ -283,8 +282,6 @@ void updateTrackerDisplay(const DataPacket &packet, bool ackReceived,
   if (ackReceived) {
     display.printf("ACK %s\n", routeLabel);
     display.printf("RTT %lums RSSI%d\n", static_cast<unsigned long>(rttMs), ackRssi);
-  } else {
-    display.println("ACK timeout");
   }
 
   display.display();
@@ -806,11 +803,7 @@ void loop() {
   }
 
 #if defined(NODE_ROLE_TRACKER)
-  const uint32_t now = millis();
-  if (now - lastSendTime >= LORA_SEND_INTERVAL_MS) {
-    lastSendTime = now;
-    transmitGpsData();
-  }
+  transmitGpsData();
 #elif defined(NODE_ROLE_RELAY)
   receiveAtRelay();
   processRelayQueue();

@@ -10,6 +10,43 @@ Modul LoRa yang dipakai: **EBYTE E220-900T22D** (UART, chip LLCC68/SX1262) — l
 
 Saat ini, jika baru tersedia dua ESP32, gunakan firmware **pendaki** dan **base**. Firmware **relay** sudah disiapkan untuk ESP32 ketiga nanti.
 
+## Cara menjalankan semuanya (ringkasan cepat)
+
+Urutan lengkap dari nol sampai peta live jalan. Detail tiap langkah ada di section masing-masing lebih bawah.
+
+### 1. Sambungkan hardware
+Kabel-kabel modul LoRa/GPS/OLED ke tiap ESP32 sesuai tabel di bagian **"Wiring LoRa dan sensor pada ESP32"** di bawah. Board pendaki dan board base adalah dua board fisik berbeda dengan pin berbeda — jangan tertukar tabelnya.
+
+- **Pendaki**: bisa dinyalakan lepas (baterai/power bank), tidak perlu tersambung ke PC.
+- **Base**: harus tersambung ke PC lewat USB (untuk membaca data & menjalankan peta live).
+
+### 2. Siapkan tool di PC (sekali saja)
+- Install [PlatformIO](https://platformio.org/) (lewat ekstensi VS Code atau CLI).
+- Install pyserial untuk Python yang akan dipakai menjalankan `serial_logger.py`:
+  ```
+  python -m pip install -r tools/requirements.txt
+  ```
+  (Kalau muncul error "PySerial belum terpasang" nanti, ulangi langkah ini menggunakan `python` yang sama persis dengan yang dipakai menjalankan script.)
+
+### 3. Build & flash firmware (sekali per board, ulangi hanya kalau kode firmware berubah)
+```
+pio run -e pendaki --target upload --upload-port COMx   # ganti COMx sesuai port ESP32 pendaki
+pio run -e base --target upload --upload-port COMy      # ganti COMy sesuai port ESP32 base
+```
+Cek port yang aktif dengan `pio device list` kalau belum tahu nomor COM-nya. Kalau proses upload berhenti dengan pesan "Wrong boot mode" / gagal connect, tahan tombol **BOOT** di board itu (dan tap **EN/RESET** sekali sambil masih ditahan) baru ulangi perintah upload-nya — lihat bagian **Flash perangkat** di bawah untuk detail.
+
+### 4. Jalankan CSV Logger + peta live (ulangi tiap kali mau memantau)
+Sambungkan board **base** ke PC, lalu di terminal:
+```
+python tools/serial_logger.py --port COMy
+```
+Terminal akan mencetak alamat seperti `Peta live: http://127.0.0.1:8765/`. Buka alamat itu di browser mana saja — otomatis update sendiri, tidak perlu pilih file apa pun. Data juga otomatis tersimpan sebagai CSV di folder `data/`.
+
+Berhenti dengan `Ctrl+C` di terminal itu. Jangan jalankan Serial Monitor lain ke port yang sama secara bersamaan (satu port COM cuma bisa dipakai satu program).
+
+### 5. (Opsional) Lihat log mentah tanpa CSV/peta
+Kalau cuma mau lihat log teks biasa tanpa CSV atau peta, pakai Serial Monitor biasa — lihat bagian **Tampilan real-time di base** di bawah.
+
 ## Cara kerja pemilihan jalur
 
 1. Pendaki mengirim data GPS secara normal.
@@ -182,9 +219,23 @@ Kolom CSV mencakup:
 - jumlah hop relay;
 - waktu PC dan GPS;
 - koordinat, ketinggian, kecepatan, satelit, dan HDOP;
-- RSSI, packet loss, RTT, dan estimasi waktu satu arah.
+- RSSI, packet loss, RTT, dan estimasi waktu satu arah;
+- `inter_arrival_ms`: jarak waktu antar-paket yang sampai di base (selisih `base_received_uptime_ms` dengan paket sebelumnya dari node yang sama). Ini dihitung murni dari jam base sendiri, **tidak butuh RTT/ACK**, jadi cocok untuk mengukur throughput riil LoRa (mis. saat menguji kirim tanpa jeda).
 
 Serial Monitor dan CSV Logger tidak boleh dijalankan bersamaan karena satu port COM hanya dapat dibuka oleh satu program.
+
+## Peta live sederhana
+
+`serial_logger.py` sekaligus menjalankan web server lokal kecil (bawaan Python, tanpa dependensi tambahan) yang menyajikan halaman peta `tools/map_viewer.html` dan endpoint `/data.json` berisi seluruh riwayat paket yang sudah diterima.
+
+Cara pakai:
+
+1. Jalankan **CSV Logger** seperti biasa (`Tasks: Run Task > Start LoRa CSV Logger`, atau `python tools/serial_logger.py`).
+2. Begitu jalan, terminal akan mencetak alamat seperti `Peta live: http://127.0.0.1:8765/`.
+3. Buka alamat itu di browser mana saja (tidak perlu Chrome/Edge khusus, tidak perlu pilih file apa pun) — halaman otomatis memuat ulang data setiap 2 detik selama `serial_logger.py` masih berjalan.
+4. Peta menampilkan jejak jalur tiap pendaki (garis + titik warna berbeda per node), dan sidebar kanan menampilkan info paket terakhir (RSSI, satelit, jalur, waktu) per node. Klik marker atau kartu di sidebar untuk zoom ke titik terakhir node itu.
+
+Status di pojok kanan atas halaman menunjukkan apakah koneksi ke `serial_logger.py` sehat (🟢) atau terputus (🔴, misalnya karena scriptnya sudah dihentikan). Port web bisa diganti lewat `--web-port` (mis. `python tools/serial_logger.py --web-port 9000`), atau dimatikan dengan `--web-port 0`. Butuh koneksi internet hanya untuk memuat tile peta OpenStreetMap; data GPS-nya sendiri tidak pernah dikirim ke server mana pun, semua diproses di komputer sendiri.
 
 ## Catatan pengukuran waktu
 
