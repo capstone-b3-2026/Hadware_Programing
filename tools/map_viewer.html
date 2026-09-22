@@ -113,9 +113,23 @@ function popupHtml(row) {
     <b>Kecepatan</b> ${fmt(row.speed_kph, 'km/jam')}<br>
     <b>Satelit/HDOP</b> ${fmt(row.satellites)} / ${fmt(row.hdop)}<br>
     <b>RSSI</b> ${fmt(row.rssi_dbm, 'dBm')}<br>
-    <b>Jarak antar-paket</b> ${fmt(row.inter_arrival_ms, 'ms')}<br>
-    <b>RTT</b> ${fmt(row.rtt_ms, 'ms')}
+    <b>Jarak antar-paket</b> ${fmt(row.inter_arrival_ms, 'ms')}
   `;
+}
+
+// Mode 'optimized' (uji throughput) sering mengirim dari titik yang persis
+// sama (statis di meja) berkali-kali. Supaya tiap paket tetap terlihat sebagai
+// titik baru di peta (bukan menumpuk tak terlihat di koordinat yang sama),
+// paket dengan koordinat identik berturut-turut digeser sedikit membentuk pola
+// spiral (phyllotaxis) di sekitar titik aslinya - cukup untuk dibedakan mata
+// tapi tetap dekat dengan lokasi sungguhan. Mode 'real' TIDAK memakai jitter
+// ini karena posisinya memang berubah nyata seiring pendaki bergerak.
+function jitterPoint(lat, lon, streak) {
+  if (streak <= 0) return [lat, lon];
+  const angle = streak * 137.508 * (Math.PI / 180); // golden angle -> sebaran merata
+  const radiusDeg = 0.000025 * Math.sqrt(streak); // ~beberapa meter, membesar perlahan
+  const lonScale = Math.cos(lat * Math.PI / 180) || 1;
+  return [lat + radiusDeg * Math.sin(angle), lon + (radiusDeg * Math.cos(angle)) / lonScale];
 }
 
 function applyRows(rows) {
@@ -125,6 +139,7 @@ function applyRows(rows) {
     const lon = parseFloat(row.longitude);
     if (!Number.isFinite(lat) || !Number.isFinite(lon) || (lat === 0 && lon === 0)) continue;
 
+    const mode = row.mode === 'real' ? 'real' : 'optimized'; // data lama tanpa kolom mode dianggap optimized
     const id = row.node_id || row.node_name || 'unknown';
     let node = nodes.get(id);
     if (!node) {
@@ -134,7 +149,10 @@ function applyRows(rows) {
         color,
         points: [],
         seenSeq: new Set(),
+        lastRawKey: null,
+        dotStreak: 0,
         line: L.polyline([], { color, weight: 3, opacity: 0.7 }).addTo(map),
+        dots: L.layerGroup().addTo(map),
         marker: L.circleMarker([lat, lon], { radius: 7, color, fillColor: color, fillOpacity: 0.9 }).addTo(map),
       };
       nodes.set(id, node);
@@ -144,11 +162,24 @@ function applyRows(rows) {
     if (node.seenSeq.has(dedupeKey)) continue;
     node.seenSeq.add(dedupeKey);
 
-    node.points.push([lat, lon]);
+    let plotLat = lat;
+    let plotLon = lon;
+    if (mode === 'optimized') {
+      const rawKey = `${row.latitude},${row.longitude}`;
+      node.dotStreak = rawKey === node.lastRawKey ? node.dotStreak + 1 : 0;
+      node.lastRawKey = rawKey;
+      [plotLat, plotLon] = jitterPoint(lat, lon, node.dotStreak);
+      L.circleMarker([plotLat, plotLon], {
+        radius: 3, color: node.color, fillColor: node.color, fillOpacity: 0.55, weight: 1, opacity: 0.4,
+      }).addTo(node.dots);
+    }
+
+    node.points.push([plotLat, plotLon]);
     node.line.setLatLngs(node.points);
-    node.marker.setLatLng([lat, lon]);
+    node.marker.setLatLng([lat, lon]); // posisi "terkini" selalu di koordinat asli, tidak ikut digeser
     node.marker.bindPopup(popupHtml(row));
     node.lastRow = row;
+    node.mode = mode;
     latestLatLng = [lat, lon];
   }
   renderSidebar();
@@ -174,7 +205,7 @@ function renderSidebar() {
     const el = document.createElement('div');
     el.className = 'node-card';
     el.innerHTML = `
-      <div class="name"><span class="dot" style="background:${node.color}"></span>${node.name} <span style="color:var(--muted); font-weight:400">#${id}</span></div>
+      <div class="name"><span class="dot" style="background:${node.color}"></span>${node.name} <span style="color:var(--muted); font-weight:400">#${id} &middot; ${node.mode || 'optimized'}</span></div>
       <div class="row">Paket #${fmt(row.sequence)} &middot; ${fmt(row.route)}</div>
       <div class="row">RSSI ${fmt(row.rssi_dbm,'dBm')} &middot; Sat ${fmt(row.satellites)}</div>
       <div class="row">Jarak antar-paket ${fmt(row.inter_arrival_ms,'ms')}</div>

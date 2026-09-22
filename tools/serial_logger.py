@@ -8,7 +8,6 @@ import csv
 import json
 import sys
 import threading
-import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -25,8 +24,7 @@ MAP_VIEWER_PATH = Path(__file__).parent / "map_viewer.html"
 MAX_HISTORY_ROWS = 5000
 
 history_lock = threading.Lock()
-# Keyed by "node_id:sequence" (bukan list) supaya baris yang sama bisa di-update
-# in-place saat RTT datang belakangan, tanpa menunggu RTT untuk tampil di peta.
+# Keyed by "node_id:sequence" supaya gampang di-cap ke MAX_HISTORY_ROWS terlama.
 history: dict[str, dict[str, str]] = {}
 
 
@@ -80,6 +78,7 @@ def record_history(row: dict[str, str]) -> None:
 
 FIELDNAMES = [
     "pc_received_utc",
+    "mode",
     "sequence",
     "node_id",
     "node_name",
@@ -99,8 +98,6 @@ FIELDNAMES = [
     "rssi_dbm",
     "missing_since_previous",
     "total_missing",
-    "rtt_ms",
-    "estimated_one_way_ms",
 ]
 
 
@@ -158,12 +155,6 @@ def write_row(writer: csv.DictWriter, output_file, row: dict[str, str]) -> None:
     writer.writerow(row)
     output_file.flush()
     record_history(row)
-    print(
-        f"Tersimpan {row['node_name']} paket #{row['sequence']} "
-        f"| RSSI {row['rssi_dbm']} dBm "
-        f"| jarak antar-paket {row['inter_arrival_ms'] or '-'} ms "
-        f"| RTT {row['rtt_ms'] or '-'} ms"
-    )
 
 
 def main() -> int:
@@ -172,16 +163,20 @@ def main() -> int:
     parser.add_argument("--baud", type=int, default=115200)
     parser.add_argument("--output", type=Path, help="Lokasi file CSV keluaran.")
     parser.add_argument(
-        "--timing-timeout",
-        type=float,
-        default=10.0,
-        help="Detik menunggu CSV_TIMING sebelum menyimpan baris tanpa RTT.",
-    )
-    parser.add_argument(
         "--web-port",
         type=int,
         default=8765,
         help="Port untuk peta live (http://127.0.0.1:PORT/). 0 untuk mematikan web server.",
+    )
+    parser.add_argument(
+        "--mode",
+        choices=["optimized", "real"],
+        default="optimized",
+        help=(
+            "Tier firmware base yang sedang disambung: 'optimized' (fire-and-forget, "
+            "default) atau 'real' (ACK+RTT). Dipakai peta live untuk membedakan gaya "
+            "tampilan titik - lihat README."
+        ),
     )
     args = parser.parse_args()
 
@@ -191,10 +186,10 @@ def main() -> int:
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    pending: dict[tuple[int, int], tuple[float, dict[str, str]]] = {}
     last_base_uptime_ms: dict[int, int] = {}
     print(f"Membuka {port} @ {args.baud} baud")
     print(f"Menyimpan ke: {output_path.resolve()}")
+    print(f"Mode: {args.mode} (ganti dengan --mode optimized|real kalau salah)")
     if args.web_port:
         start_web_server(args.web_port)
     print("Tekan Ctrl+C untuk berhenti dengan aman.\n")
@@ -210,65 +205,41 @@ def main() -> int:
         try:
             while True:
                 raw = device.readline().decode("utf-8", errors="replace").strip()
-                now = time.monotonic()
 
-                if raw.startswith("CSV_DATA,"):
-                    row = parse_data(next(csv.reader([raw])))
-                    if row is not None:
-                        sequence = int(row["sequence"])
-                        node_id = int(row["node_id"])
-                        key = (node_id, sequence)
+                if not raw.startswith("CSV_DATA,"):
+                    continue
 
-                        base_uptime_ms = int(row["base_received_uptime_ms"])
-                        previous_uptime_ms = last_base_uptime_ms.get(node_id)
-                        inter_arrival_ms = (
-                            base_uptime_ms - previous_uptime_ms
-                            if previous_uptime_ms is not None
-                            else None
-                        )
-                        last_base_uptime_ms[node_id] = base_uptime_ms
-                        row["inter_arrival_ms"] = (
-                            "" if inter_arrival_ms is None else str(inter_arrival_ms)
-                        )
+                row = parse_data(next(csv.reader([raw])))
+                if row is None:
+                    continue
+                row["mode"] = args.mode
 
-                        print(
-                            f"LIVE {row['node_name']} #{sequence} | "
-                            f"Jalur {row['route']} | "
-                            f"GPS {row['latitude']}, {row['longitude']} | "
-                            f"RSSI {row['rssi_dbm']} dBm | "
-                            f"Jarak antar-paket {inter_arrival_ms if inter_arrival_ms is not None else '-'} ms"
-                        )
-                        record_history(row)  # langsung tampil di peta, tanpa nunggu RTT
-                        if key in pending:
-                            write_row(writer, output_file, pending.pop(key)[1])
-                        pending[key] = (now, row)
+                sequence = int(row["sequence"])
+                node_id = int(row["node_id"])
 
-                elif raw.startswith("CSV_TIMING,"):
-                    parts = next(csv.reader([raw]))
-                    if len(parts) == 6:
-                        sequence = int(parts[1])
-                        node_id = int(parts[2])
-                        key = (node_id, sequence)
-                        item = pending.pop(key, None)
-                        if item is not None:
-                            row = item[1]
-                            row["rtt_ms"] = parts[4]
-                            row["estimated_one_way_ms"] = parts[5]
-                            write_row(writer, output_file, row)
+                base_uptime_ms = int(row["base_received_uptime_ms"])
+                previous_uptime_ms = last_base_uptime_ms.get(node_id)
+                inter_arrival_ms = (
+                    base_uptime_ms - previous_uptime_ms
+                    if previous_uptime_ms is not None
+                    else None
+                )
+                last_base_uptime_ms[node_id] = base_uptime_ms
+                row["inter_arrival_ms"] = (
+                    "" if inter_arrival_ms is None else str(inter_arrival_ms)
+                )
 
-                expired = [
-                    key
-                    for key, (created, _) in pending.items()
-                    if now - created >= args.timing_timeout
-                ]
-                for key in expired:
-                    write_row(writer, output_file, pending.pop(key)[1])
+                print(
+                    f"{row['node_name']} #{sequence} | "
+                    f"Jalur {row['route']} | "
+                    f"GPS {row['latitude']}, {row['longitude']} | "
+                    f"RSSI {row['rssi_dbm']} dBm | "
+                    f"Jarak antar-paket {inter_arrival_ms if inter_arrival_ms is not None else '-'} ms"
+                )
+                write_row(writer, output_file, row)
 
         except KeyboardInterrupt:
             print("\nMenghentikan logger...")
-        finally:
-            for _, row in pending.values():
-                write_row(writer, output_file, row)
 
     print(f"Data aman tersimpan di {output_path.resolve()}")
     return 0
