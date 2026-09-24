@@ -1,7 +1,7 @@
 // Firmware node RELAY — versi OPTIMIZED, untuk uji bersama pendaki_optimized +
 // base_optimized (fire-and-forget: tidak ada ACK sama sekali di tier ini).
 //
-// Beda dari relay.cpp dan relay_real.cpp: tidak menunggu ACK base (yang tidak
+// Beda dari relay_real.cpp: tidak menunggu ACK base (yang tidak
 // pernah datang), jadi tiap paket data BARU langsung diteruskan setelah jeda
 // LORA_MIN_SEND_GAP_MS (nilai yang sama dengan pendaki_optimized, sudah diuji
 // supaya RSSI di penerima valid), dengan RELAY_ID ditambahkan ke rute. Daya

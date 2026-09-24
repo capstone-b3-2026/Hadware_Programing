@@ -11,7 +11,7 @@
 //     ke interval normal supaya baterai tidak habis menembak ke area tanpa sinyal.
 //   - Daya pancar POWER_22 (maksimum) dan LBT (dengar kanal dulu) supaya
 //     jangkauan maksimal di NLOS dan tabrakan berkurang.
-//   - Karena ACK aktif, relay.cpp ikut berfungsi (meneruskan kalau ACK base
+//   - Karena ACK aktif, relay_real.cpp ikut berfungsi (meneruskan kalau ACK base
 //     tidak terdengar).
 //
 // PENTING: firmware ini BELUM di-flash ke hardware sampai pengujian NLOS

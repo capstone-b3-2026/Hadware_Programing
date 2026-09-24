@@ -1,6 +1,5 @@
 // Firmware node RELAY — mode REAL untuk pemakaian lapangan/pegunungan. Dipakai
-// bersama pendaki_real + base_real. (relay.cpp adalah versi sederhana untuk uji
-// bersama varian _optimized; file ini TIDAK mengubah relay.cpp.)
+// bersama pendaki_real + base_real (untuk tier optimized pakai relay_optimized).
 // Dengar paket pendaki, teruskan ke base kalau tidak ada
 // ACK langsung dalam RELAY_FORWARD_DELAY_MS (+ acak). Forward DIBATALKAN kalau:
 //   1. ACK base untuk paket itu terdengar (base sudah menerima langsung), atau

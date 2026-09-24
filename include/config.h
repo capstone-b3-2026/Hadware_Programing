@@ -24,7 +24,7 @@
 // Daya pancar (POWER_22 = 22 dBm, maksimum modul ini) di-hardcode langsung di
 // initializeLoRa() masing-masing file .cpp, bukan lewat macro di sini - semua
 // varian yang aktif (pendaki_optimized/base_optimized/pendaki_real/base_real/
-// relay) sekarang sama-sama pakai daya maksimum.
+// relay_optimized/relay_real) sekarang sama-sama pakai daya maksimum.
 
 // Sambungan UART modul E220 ke ESP32 Dev Module. Dipetakan ke UART1 lewat GPIO
 // matrix ESP32 sehingga bisa memakai pin GPIO apa saja (bukan pin UART1 default).
@@ -52,7 +52,7 @@
 
 // Batas waktu tunggu byte SISA satu paket setelah byte pertamanya terdeteksi
 // di UART (bukan delay tetap) - lihat receiveBinaryPacket() di pendaki_optimized.cpp/
-// base_optimized.cpp/pendaki_real.cpp/base_real.cpp/relay.cpp. Perlu diuji
+// base_optimized.cpp/pendaki_real.cpp/base_real.cpp/relay_*.cpp. Perlu diuji
 // ulang bila LORA_CHANNEL/air data rate diganti.
 #define LORA_RECEIVE_SETTLE_MS 100UL
 
@@ -84,21 +84,18 @@
 #define OLED_SCREEN_WIDTH 128
 #define OLED_SCREEN_HEIGHT 64
 
-// --- Relay ---
-// Relay menunggu ACK langsung dari base sebelum meneruskan paket.
-// relay.cpp (versi sederhana, untuk uji bersama _optimized) memakai nilai tetap:
-#define RELAY_FORWARD_DELAY_MS 600UL
-#define RELAY_ACK_FORWARD_DELAY_MS 30UL
+// --- relay_optimized.cpp ---
+// Memakai LORA_MIN_SEND_GAP_MS (di atas) sebagai jeda sebelum meneruskan paket,
+// sama seperti pendaki_optimized menjaga jeda antar-kirim. Salinan relay yang
+// menyusul paket asli terlalu rapat membuat byte RSSI di base rusak.
 #define RELAY_CACHE_TTL_MS 30000UL
 #define RELAY_CACHE_SIZE 8
 
-// --- Hanya relay_optimized.cpp ---
-// Tidak ada macro sendiri: relay_optimized memakai LORA_MIN_SEND_GAP_MS (di atas)
-// sebagai jeda sebelum meneruskan paket, sama seperti pendaki_optimized menjaga
-// jeda antar-kirim. Salinan relay yang menyusul paket asli terlalu rapat membuat
-// byte RSSI di base rusak. Cache dedup memakai RELAY_CACHE_TTL_MS / RELAY_CACHE_SIZE.
+// --- relay_real.cpp ---
+// Relay menunggu ACK langsung dari base sebelum meneruskan paket.
+#define RELAY_FORWARD_DELAY_MS 600UL
+#define RELAY_ACK_FORWARD_DELAY_MS 30UL
 
-// --- Hanya relay_real.cpp ---
 // Waktu forward = RELAY_FORWARD_DELAY_MS + acak 0..RELAY_FORWARD_JITTER_MS, supaya
 // dua relay yang mendengar paket yang sama tidak memancar bersamaan dan saling
 // menabrak. Ulangan ACK relay juga diacak 0..RELAY_ACK_JITTER_MS dengan alasan sama.

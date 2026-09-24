@@ -65,13 +65,13 @@ Karena kedua parameter radio yang paling berpengaruh ke NLOS ini **sudah di titi
 
 | Parameter | Nilai sekarang | Fungsi |
 |---|---|---|
-Tiga varian relay memakai parameter berbeda:
+Dua varian relay memakai parameter berbeda:
 
 | Parameter | Nilai | Dipakai oleh | Fungsi |
 |---|---|---|---|
-| `RELAY_FORWARD_DELAY_MS` | 600 ms | `relay`, `relay_real` | Jeda dasar dengar ACK base sebelum forward. |
-| `RELAY_ACK_FORWARD_DELAY_MS` | 30 ms | `relay`, `relay_real` | Jeda sebelum relay teruskan ACK ke pendaki. |
-| `RELAY_CACHE_TTL_MS` / `RELAY_CACHE_SIZE` | 30000 ms / 8 | `relay`, `relay_optimized` | Cache dedup versi sederhana. |
+| `RELAY_FORWARD_DELAY_MS` | 600 ms | `relay_real` | Jeda dasar dengar ACK base sebelum forward. |
+| `RELAY_ACK_FORWARD_DELAY_MS` | 30 ms | `relay_real` | Jeda sebelum relay teruskan ACK ke pendaki. |
+| `RELAY_CACHE_TTL_MS` / `RELAY_CACHE_SIZE` | 30000 ms / 8 | `relay_optimized` | Cache dedup. |
 | `LORA_MIN_SEND_GAP_MS` | 300 ms | `relay_optimized` | Jeda sebelum meneruskan (nilai yang sama dengan pendaki_optimized; tanpa menunggu ACK). |
 | `RELAY_FORWARD_JITTER_MS` | 0–400 ms | `relay_real` | Tambahan acak supaya dua relay tidak memancar bersamaan. |
 | `RELAY_ACK_JITTER_MS` | 0–150 ms | `relay_real` | Acak untuk ulangan ACK "kesempatan kedua". |

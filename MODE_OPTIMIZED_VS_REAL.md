@@ -1,6 +1,6 @@
 # Beda Mode `optimized` vs `real`
 
-Project ini punya dua tier firmware untuk role **pendaki**, **base**, dan **relay** (relay punya satu versi tambahan, `relay`, yang sederhana dan masih dipertahankan). Dokumen ini fokus menjelaskan **apa bedanya**, **kapan pakai yang mana**, dan **apa dampaknya ke peta live**. Untuk detail wiring/pin, lihat [`README.md`](README.md); untuk riwayat kenapa kedua mode ini ada, lihat [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) poin 7-11.
+Project ini punya dua tier firmware untuk role **pendaki**, **base**, dan **relay**. Dokumen ini fokus menjelaskan **apa bedanya**, **kapan pakai yang mana**, dan **apa dampaknya ke peta live**. Untuk detail wiring/pin, lihat [`README.md`](README.md); untuk riwayat kenapa kedua mode ini ada, lihat [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) poin 7-11.
 
 ## Ringkasan
 
@@ -27,14 +27,13 @@ Begitu kekuatan mentahnya sudah diketahui, pertanyaan berikutnya adalah "apakah 
 
 ## Logika mode `real` untuk pegunungan (dan alasannya)
 
-Semua ini hanya ada di `pendaki_real`, `base_real`, dan `relay_real`; `pendaki_optimized`, `base_optimized`, dan `relay` sengaja tidak disentuh. Belum diuji di hardware (hanya dikompilasi). Angka penentu (`LORA_*`, `RELAY_*`) ada di [`PARAMETERS.md`](PARAMETERS.md).
+Semua ini hanya ada di `pendaki_real`, `base_real`, dan `relay_real`; `pendaki_optimized`, `base_optimized`, dan `relay_optimized` sengaja tidak disentuh. Belum diuji di hardware (hanya dikompilasi). Angka penentu (`LORA_*`, `RELAY_*`) ada di [`PARAMETERS.md`](PARAMETERS.md).
 
-**Tiga varian relay, pakai yang mana:**
+**Dua varian relay, pakai yang mana:**
 
 | Environment | Perilaku | Pasangan |
 |---|---|---|
 | `relay_optimized` | Tiap paket data baru langsung diteruskan setelah `LORA_MIN_SEND_GAP_MS` (300 ms, sama dengan pendaki_optimized), tanpa menunggu ACK. Serial cuma satu baris per paket. | `pendaki_optimized` + `base_optimized` |
-| `relay` | Versi sederhana lama: tunggu 600 ms, forward kalau tidak ada ACK. Tanpa ACK dari base (tier optimized), ia tetap meneruskan semuanya setelah 600 ms. | Yang sudah ter-flash sekarang; dipertahankan apa adanya |
 | `relay_real` | Logika untuk pegunungan (tabel di bawah). | `pendaki_real` + `base_real` |
 
 Dengan `relay_optimized`, kalau base juga menjangkau hiker langsung, base menerima dua salinan tiap paket. `base_optimized` membuang salinan kedua lewat nomor urut, jadi CSV tidak dobel, tapi kolom rute hanya menunjukkan salinan yang datang lebih dulu.

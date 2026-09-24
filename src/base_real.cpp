@@ -3,7 +3,7 @@
 // fire-and-forget, tidak pernah kirim ACK):
 //   - Mengirim ACK balik ke pendaki untuk tiap DataPacket yang diterima, dan
 //     menerima laporan RTT (TimingPacket) balik dari pendaki.
-//   - Karena ACK aktif lagi, fitur relay (relay.cpp mendengarkan ACK ini)
+//   - Karena ACK aktif lagi, fitur relay (relay_real.cpp mendengarkan ACK ini)
 //     ikut berfungsi kembali.
 //   - Daya pancar di-set ke POWER_22 (22 dBm, maksimum modul E220-900T22D)
 //     supaya jangkauan maksimal saat sinyal harus menembus/melewati
