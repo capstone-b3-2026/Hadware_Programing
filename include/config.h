@@ -84,17 +84,44 @@
 #define OLED_SCREEN_WIDTH 128
 #define OLED_SCREEN_HEIGHT 64
 
-// Relay menunggu ACK langsung dari base sebelum meneruskan paket. Nilai ini
-// mungkin perlu diperbesar karena UART+LoRa E220 lebih lambat dari SPI SX127x lama.
+// --- Relay ---
+// Relay menunggu ACK langsung dari base sebelum meneruskan paket.
+// relay.cpp (versi sederhana, untuk uji bersama _optimized) memakai nilai tetap:
 #define RELAY_FORWARD_DELAY_MS 600UL
 #define RELAY_ACK_FORWARD_DELAY_MS 30UL
 #define RELAY_CACHE_TTL_MS 30000UL
 #define RELAY_CACHE_SIZE 8
 
-// --- Dipakai HANYA oleh varian "_real" (pendaki_real.cpp/base_real.cpp) ---
+// --- Hanya relay_optimized.cpp ---
+// Tidak ada macro sendiri: relay_optimized memakai LORA_MIN_SEND_GAP_MS (di atas)
+// sebagai jeda sebelum meneruskan paket, sama seperti pendaki_optimized menjaga
+// jeda antar-kirim. Salinan relay yang menyusul paket asli terlalu rapat membuat
+// byte RSSI di base rusak. Cache dedup memakai RELAY_CACHE_TTL_MS / RELAY_CACHE_SIZE.
+
+// --- Hanya relay_real.cpp ---
+// Waktu forward = RELAY_FORWARD_DELAY_MS + acak 0..RELAY_FORWARD_JITTER_MS, supaya
+// dua relay yang mendengar paket yang sama tidak memancar bersamaan dan saling
+// menabrak. Ulangan ACK relay juga diacak 0..RELAY_ACK_JITTER_MS dengan alasan sama.
+// Cache dedup harus muat semua paket yang masih "hidup": (jumlah pendaki) x
+// (TTL / interval kirim). 32 entri x 15 dtk cukup untuk ~10 pendaki di interval
+// 5 dtk; kalau penuh, entri yang sudah selesai diusir lebih dulu.
+#define RELAY_FORWARD_JITTER_MS 400UL
+#define RELAY_ACK_JITTER_MS 150UL
+#define RELAY_REAL_CACHE_TTL_MS 15000UL
+#define RELAY_REAL_CACHE_SIZE 32
+
+// --- Dipakai HANYA oleh varian "_real" (pendaki_real.cpp/base_real.cpp) dan relay ---
 // Mode fire-and-forget (pendaki_optimized.cpp/base_optimized.cpp) sengaja
 // tidak memakai nilai-nilai ini karena tidak ada ACK/interval tetap sama
-// sekali di mode itu. Lihat README bagian "Mode real (ACK aktif, untuk uji NLOS/lapangan)".
-#define LORA_SEND_INTERVAL_MS 5000UL      // jarak antar-pengiriman GPS pendaki
-#define LORA_ACK_TIMEOUT_MS 6000UL        // batas tunggu ACK dari base
+// sekali di mode itu. Lihat MODE_OPTIMIZED_VS_REAL.md bagian "Logika mode real".
+#define LORA_SEND_INTERVAL_MS 5000UL      // jarak antar-pengiriman GPS pendaki (rata-rata)
+#define LORA_SEND_JITTER_PERCENT 20UL     // interval diacak +-20% supaya beberapa pendaki tidak selalu bertabrakan
+#define LORA_ACK_TIMEOUT_MS 4500UL        // batas tunggu ACK; kasus terburuk 2 relay ~3,6 dtk (estimasi, cek RTT di lapangan)
+#define LORA_RETRY_MIN_MS 1500UL          // jeda coba-ulang cepat setelah ACK tidak datang
+#define LORA_RETRY_MAX_MS 3500UL
+#define LORA_FAST_RETRY_COUNT 2           // berapa kali coba ulang cepat berturut-turut sebelum kembali ke interval normal (hemat baterai kalau memang di luar jangkauan)
 #define LORA_TIMING_REPORT_DELAY_MS 30UL  // jeda kecil sebelum kirim laporan RTT
+// Listen Before Talk: modul mendengar kanal dulu sebelum memancar. Mengurangi
+// tabrakan antar pendaki/relay/ACK. Belum diuji di hardware - kalau kirim jadi
+// aneh/lambat saat uji lapangan, set ke 0.
+#define LORA_ENABLE_LBT 1

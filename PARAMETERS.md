@@ -53,18 +53,29 @@ Karena kedua parameter radio yang paling berpengaruh ke NLOS ini **sudah di titi
 
 | Parameter | Nilai sekarang | Fungsi |
 |---|---|---|
-| `LORA_SEND_INTERVAL_MS` | 5000 ms | Jarak antar-kirim GPS. Trade-off: frekuensi update posisi vs baterai. |
-| `LORA_ACK_TIMEOUT_MS` | 6000 ms | Batas tunggu ACK sebelum dianggap hilang. |
+| `LORA_SEND_INTERVAL_MS` | 5000 ms | Rata-rata jarak antar-kirim GPS. Trade-off: frekuensi update posisi vs baterai. |
+| `LORA_SEND_JITTER_PERCENT` | 20 % | Interval diacak ±20% supaya beberapa pendaki tidak terus bertabrakan. |
+| `LORA_ACK_TIMEOUT_MS` | 4500 ms | Batas tunggu ACK. Kasus terburuk 2 relay ~3,6 dtk (estimasi; cek RTT di lapangan). |
+| `LORA_RETRY_MIN_MS` / `LORA_RETRY_MAX_MS` | 1500 / 3500 ms | Jeda coba-ulang cepat setelah ACK tidak datang (dengan data GPS baru). |
+| `LORA_FAST_RETRY_COUNT` | 2 | Maks. coba-ulang cepat berturut-turut, lalu kembali ke interval normal. |
+| `LORA_ENABLE_LBT` | 1 | Listen Before Talk (dengar kanal dulu). Belum diuji di hardware; set 0 kalau kirim jadi aneh. Juga dipakai relay. |
 | `LORA_TIMING_REPORT_DELAY_MS` | 30 ms | Jeda kecil sebelum kirim laporan RTT. Jarang perlu diubah. |
 
 ### 4. Relay
 
 | Parameter | Nilai sekarang | Fungsi |
 |---|---|---|
-| `RELAY_FORWARD_DELAY_MS` | 600 ms | Jeda dengar ACK base sebelum relay ikut forward. |
-| `RELAY_ACK_FORWARD_DELAY_MS` | 30 ms | Jeda sebelum relay teruskan ACK ke pendaki. |
-| `RELAY_CACHE_TTL_MS` | 30000 ms | Berapa lama nomor urut "diingat" untuk cegah forward dobel. |
-| `RELAY_CACHE_SIZE` | 8 entri | Kapasitas cache dedup relay. |
+Tiga varian relay memakai parameter berbeda:
+
+| Parameter | Nilai | Dipakai oleh | Fungsi |
+|---|---|---|---|
+| `RELAY_FORWARD_DELAY_MS` | 600 ms | `relay`, `relay_real` | Jeda dasar dengar ACK base sebelum forward. |
+| `RELAY_ACK_FORWARD_DELAY_MS` | 30 ms | `relay`, `relay_real` | Jeda sebelum relay teruskan ACK ke pendaki. |
+| `RELAY_CACHE_TTL_MS` / `RELAY_CACHE_SIZE` | 30000 ms / 8 | `relay`, `relay_optimized` | Cache dedup versi sederhana. |
+| `LORA_MIN_SEND_GAP_MS` | 300 ms | `relay_optimized` | Jeda sebelum meneruskan (nilai yang sama dengan pendaki_optimized; tanpa menunggu ACK). |
+| `RELAY_FORWARD_JITTER_MS` | 0–400 ms | `relay_real` | Tambahan acak supaya dua relay tidak memancar bersamaan. |
+| `RELAY_ACK_JITTER_MS` | 0–150 ms | `relay_real` | Acak untuk ulangan ACK "kesempatan kedua". |
+| `RELAY_REAL_CACHE_TTL_MS` / `RELAY_REAL_CACHE_SIZE` | 15000 ms / 32 | `relay_real` | Cache dedup; perlu ≥ (jumlah pendaki) × (TTL / interval kirim). |
 
 ### 5. GPS
 

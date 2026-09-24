@@ -106,7 +106,7 @@ bool initializeLoRa() {
   configuration.OPTION.transmissionPower = POWER_22;  // maksimum, mode real untuk jangkauan NLOS
   configuration.TRANSMISSION_MODE.fixedTransmission = FT_TRANSPARENT_TRANSMISSION;
   configuration.TRANSMISSION_MODE.enableRSSI = RSSI_ENABLED;
-  configuration.TRANSMISSION_MODE.enableLBT = LBT_DISABLED;
+  configuration.TRANSMISSION_MODE.enableLBT = LORA_ENABLE_LBT ? LBT_ENABLED : LBT_DISABLED;
   configuration.TRANSMISSION_MODE.WORPeriod = WOR_2000_011;
 
   ResponseStatus setResult =

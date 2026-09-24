@@ -8,7 +8,7 @@ Workspace PlatformIO ini menyediakan tiga role, masing-masing dengan dua varian 
 
 Modul LoRa yang dipakai: **EBYTE E220-900T22D** (UART, chip LLCC68/SX1262) — lihat bagian wiring di bawah untuk detail pin.
 
-Saat ini, jika baru tersedia dua ESP32, gunakan firmware **pendaki_optimized** dan **base_optimized** (default). Firmware **relay** sudah disiapkan untuk ESP32 ketiga nanti.
+Saat ini, jika baru tersedia dua ESP32, gunakan firmware **pendaki_optimized** dan **base_optimized** (default). Untuk ESP32 ketiga sebagai relay, pilih `relay_optimized` (bersama tier optimized) atau `relay_real` (bersama tier real); `relay` adalah versi sederhana lama.
 
 > Pernah mengalami masalah serupa (upload gagal, RSSI aneh, paket rusak, dll)? Cek [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) — riwayat lengkap semua masalah yang pernah ditemukan di project ini beserta solusinya, dan tabel parameter optimal hasil pengujian nyata.
 >
@@ -26,7 +26,9 @@ Tiap role punya file `.cpp` sendiri di `src/`, bukan satu file besar dengan `#if
 | `src/pendaki_real.cpp` | `pendaki_real` | **Belum di-flash.** ACK+RTT aktif, interval kirim berkala, daya pancar maksimum (`POWER_22`) — untuk pemakaian lapangan sungguhan. Lihat "Mode real" di bawah. |
 | `src/base_optimized.cpp` | `base_optimized` | **Default saat ini.** Penerima fire-and-forget, tidak pernah kirim ACK, daya pancar maksimum (`POWER_22`), cetak cuma 1 baris ringkas + `CSV_DATA` — untuk uji throughput maksimum. |
 | `src/base_real.cpp` | `base_real` | **Belum di-flash.** Mengirim ACK + menerima laporan RTT, daya pancar maksimum (`POWER_22`). Lihat "Mode real" di bawah. |
-| `src/relay.cpp` | `relay` | Relay store-and-forward, daya pancar maksimum (`POWER_22`). Cuma benar-benar berfungsi kalau base yang dipakai adalah `base_real` (`base_optimized` tidak pernah kirim ACK untuk didengar relay). |
+| `src/relay_optimized.cpp` | `relay_optimized` | Relay untuk tier optimized: tiap paket data baru diteruskan setelah jeda `LORA_MIN_SEND_GAP_MS` (300 ms, sama dengan pendaki_optimized), tanpa menunggu ACK. Daya `POWER_22`. |
+| `src/relay.cpp` | `relay` | Relay versi sederhana lama: tunggu 600 ms, forward kalau tidak ada ACK. Dengan `base_optimized` (tanpa ACK) ia meneruskan semua paket. Dipertahankan apa adanya; ini yang ter-flash di board relay sekarang. |
+| `src/relay_real.cpp` | `relay_real` | **Belum di-flash.** Logika untuk pegunungan: forward berjitter, batal kalau relay lain sudah meneruskan, cache lebih besar, LBT. Pasangan `pendaki_real` + `base_real`. Lihat `MODE_OPTIMIZED_VS_REAL.md`. |
 
 Semua file punya beberapa fungsi kecil yang sama persis (`initializeLoRa`, `sendBinaryPacket`, `receiveBinaryPacket`, dll) — sengaja diduplikasi di tiap file alih-alih dijadikan satu header bersama, supaya tiap file benar-benar berdiri sendiri dan tidak perlu buka file lain untuk memahami satu role. `include/config.h` dan `include/protocol.h` tetap satu file bersama karena isinya murni konstanta/struct data, bukan logika.
 
@@ -77,7 +79,7 @@ Firmware saat ini **tidak memakai ACK/handshake sama sekali** — pendaki mengir
 
 Konsekuensinya:
 - Tidak ada lagi RTT atau estimasi waktu satu arah (butuh ACK untuk itu, lihat bagian "Catatan pengukuran waktu" di bawah).
-- Fitur relay (mendengar ACK base, forward kalau tidak terdengar dalam 600 ms) **belum aktif** pada mode ini karena base tidak pernah mengirim ACK sama sekali — kode relay masih ada di firmware untuk pengembangan berikutnya, tapi bukan bagian dari alur pendaki↔base saat ini.
+- Relay yang cocok untuk mode ini adalah `relay_optimized`, yang meneruskan tiap paket baru tanpa menunggu ACK (karena base tidak pernah mengirim ACK). Relay berbasis ACK (`relay`, `relay_real`) baru berfungsi sebagaimana mestinya dengan `base_real`.
 
 Paket tetap menyimpan daftar Relay ID yang dilalui di struktur datanya (mendukung jalur berantai hingga empat relay) untuk pemakaian di masa depan.
 
@@ -122,7 +124,7 @@ Mode fire-and-forget di atas dibuat khusus untuk **mengukur kekuatan/throughput 
 | RTT | Tidak diukur | Diukur & dilaporkan balik ke base (`CSV_TIMING`) |
 | Jadwal kirim | Sekencang mungkin (jeda minimal `LORA_MIN_SEND_GAP_MS`) | Berkala tiap `LORA_SEND_INTERVAL_MS` (default 5000 ms) — lebih hemat baterai |
 | Daya pancar | `POWER_22` (22 dBm, maksimum modul) | `POWER_22` (22 dBm, maksimum modul) — untuk jangkauan lewat NLOS |
-| Relay aktif? | Tidak (base tidak pernah kirim ACK untuk didengar relay) | Ya — begitu base_real kirim ACK, `relay.cpp` otomatis mulai berfungsi tanpa perlu diubah |
+| Relay yang dipakai | `relay_optimized` (forward langsung, tanpa ACK) | `relay_real` (tunggu ACK base, forward berjitter) |
 | Pembacaan paket | Ukuran tetap (cuma pernah terima 1 jenis paket) | Ukuran dibaca dari field `totalSize` di header — perlu karena bisa terima Data **atau** Ack **atau** Timing yang ukurannya beda-beda |
 
 **⚠️ Belum di-flash ke hardware mana pun.** Sesuai rencana pengujian: kekuatan sinyal di kondisi NLOS (non-line-of-sight — terhalang bukit, lereng, vegetasi lebat) perlu diuji dulu pakai mode fire-and-forget yang sudah terverifikasi jalan, baru mode real ini dipasang untuk pemakaian sungguhan. Build-nya sudah diverifikasi kompilasi lewat `pio run -e pendaki_real -e base_real` (tanpa `--target upload`).
@@ -234,6 +236,8 @@ Build satu environment tertentu (lihat tabel di "Struktur kode" di atas untuk da
 pio run -e pendaki_optimized
 pio run -e pendaki_real
 pio run -e relay
+pio run -e relay_optimized
+pio run -e relay_real
 pio run -e base_optimized
 pio run -e base_real
 ```
@@ -244,7 +248,7 @@ pio run -e base_real
 
 1. Sambungkan ESP32 ke PC lewat USB.
 2. Buka panel **PlatformIO** di sidebar VS Code (ikon semut) > **PROJECT TASKS**.
-3. Pilih environment sesuai board yang disambung (`pendaki_optimized`, `base_optimized`, `relay`, atau varian `_real`) > **General** > **Upload**.
+3. Pilih environment sesuai board yang disambung (`pendaki_optimized`, `base_optimized`, `relay_optimized`, `relay`, atau varian `_real`) > **General** > **Upload**.
 
 PlatformIO otomatis mendeteksi port COM-nya sendiri lewat cara ini.
 

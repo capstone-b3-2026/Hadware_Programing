@@ -1,15 +1,18 @@
 // Firmware node PENDAKI (tracker) — mode REAL untuk pemakaian lapangan
-// sungguhan (bukan uji kekuatan maksimum). Beda dari pendaki.cpp/
-// pendaki_optimized.cpp (mode fire-and-forget tanpa ACK untuk uji throughput):
-//   - Kirim GPS berkala tiap LORA_SEND_INTERVAL_MS (bukan tanpa jeda sama
-//     sekali) - lebih hemat baterai untuk pemakaian pendakian sungguhan.
-//   - Menunggu ACK dari base dan menghitung RTT, sama seperti desain awal
-//     sebelum dipangkas untuk uji throughput.
-//   - Daya pancar di-set ke POWER_22 (22 dBm, maksimum modul E220-900T22D)
-//     supaya jangkauan maksimal saat sinyal harus menembus/melewati
-//     terrain atau vegetasi (NLOS).
-//   - Karena ACK aktif lagi, fitur relay (base.cpp versi "real" mengirim ACK,
-//     relay.cpp mendengarkannya) ikut berfungsi kembali.
+// sungguhan (bukan uji kekuatan maksimum). Beda dari pendaki_optimized.cpp
+// (mode fire-and-forget tanpa ACK untuk uji throughput):
+//   - Kirim GPS berkala rata-rata tiap LORA_SEND_INTERVAL_MS, diacak +-
+//     LORA_SEND_JITTER_PERCENT supaya beberapa pendaki tidak terus-menerus
+//     memancar bersamaan (interval tetap = tabrakan berulang di pola yang sama).
+//   - Menunggu ACK dari base dan menghitung RTT.
+//   - Kalau ACK tidak datang: coba ulang CEPAT (LORA_RETRY_MIN/MAX_MS) dengan
+//     data GPS TERBARU (nomor urut baru, bukan mengirim ulang data basi),
+//     maksimal LORA_FAST_RETRY_COUNT kali berturut-turut. Setelah itu kembali
+//     ke interval normal supaya baterai tidak habis menembak ke area tanpa sinyal.
+//   - Daya pancar POWER_22 (maksimum) dan LBT (dengar kanal dulu) supaya
+//     jangkauan maksimal di NLOS dan tabrakan berkurang.
+//   - Karena ACK aktif, relay.cpp ikut berfungsi (meneruskan kalau ACK base
+//     tidak terdengar).
 //
 // PENTING: firmware ini BELUM di-flash ke hardware sampai pengujian NLOS
 // (non-line-of-sight, terrain/vegetasi) selesai dilakukan dengan mode
@@ -45,7 +48,8 @@ LoRa_E220 e220(LORA_RX_PIN, LORA_TX_PIN, &loraSerial, LORA_AUX_PIN, LORA_M0_PIN,
 TinyGPSPlus gps;
 HardwareSerial gpsSerial(2);
 uint32_t nextSequence = 1;
-uint32_t lastSendTime = 0;
+uint32_t nextSendDueMs = LORA_SEND_INTERVAL_MS;
+uint8_t consecutiveAckFailures = 0;
 
 Adafruit_SSD1306 display(OLED_SCREEN_WIDTH, OLED_SCREEN_HEIGHT, &Wire, -1);
 bool displayReady = false;
@@ -108,7 +112,7 @@ bool initializeLoRa() {
   configuration.OPTION.transmissionPower = POWER_22;  // maksimum, mode real untuk jangkauan NLOS
   configuration.TRANSMISSION_MODE.fixedTransmission = FT_TRANSPARENT_TRANSMISSION;
   configuration.TRANSMISSION_MODE.enableRSSI = RSSI_ENABLED;
-  configuration.TRANSMISSION_MODE.enableLBT = LBT_DISABLED;
+  configuration.TRANSMISSION_MODE.enableLBT = LORA_ENABLE_LBT ? LBT_ENABLED : LBT_DISABLED;
   configuration.TRANSMISSION_MODE.WORPeriod = WOR_2000_011;
 
   ResponseStatus setResult =
@@ -351,7 +355,7 @@ void sendTimingReport(uint32_t sequence, uint32_t rttMs, const AckPacket &ack) {
   }
 }
 
-void waitForAck(const DataPacket &packet, uint32_t sendStartedAt) {
+bool waitForAck(const DataPacket &packet, uint32_t sendStartedAt) {
   uint8_t buffer[RECEIVE_BUFFER_SIZE];
   const uint32_t waitStartedAt = millis();
   const uint32_t sequence = packet.sequence;
@@ -386,13 +390,33 @@ void waitForAck(const DataPacket &packet, uint32_t sendStartedAt) {
                   static_cast<unsigned long>(rttMs), rttMs / 2.0);
     updateTrackerDisplay(packet, true, rttMs, rssi, routeLabel);
     sendTimingReport(sequence, rttMs, ack);
-    return;
+    return true;
   }
 
   Serial.printf("ACK #%lu tidak diterima dalam %lu ms.\n",
                 static_cast<unsigned long>(sequence),
                 static_cast<unsigned long>(LORA_ACK_TIMEOUT_MS));
   updateTrackerDisplay(packet, false, 0, 0, "");
+  return false;
+}
+
+uint32_t randomBetween(uint32_t minMs, uint32_t maxMs) {
+  return minMs + static_cast<uint32_t>(random(0, static_cast<long>(maxMs - minMs) + 1));
+}
+
+// Berhasil -> interval normal berjitter. Gagal -> beberapa kali coba ulang cepat
+// (data baru, bukan kirim ulang yang basi), lalu kembali ke interval normal.
+uint32_t scheduleNextSendDelayMs(bool ackReceived) {
+  if (ackReceived) {
+    consecutiveAckFailures = 0;
+  } else if (consecutiveAckFailures < 255) {
+    consecutiveAckFailures++;
+  }
+  if (!ackReceived && consecutiveAckFailures <= LORA_FAST_RETRY_COUNT) {
+    return randomBetween(LORA_RETRY_MIN_MS, LORA_RETRY_MAX_MS);
+  }
+  const uint32_t spread = LORA_SEND_INTERVAL_MS * LORA_SEND_JITTER_PERCENT / 100UL;
+  return randomBetween(LORA_SEND_INTERVAL_MS - spread, LORA_SEND_INTERVAL_MS + spread);
 }
 
 void transmitGpsData() {
@@ -400,12 +424,18 @@ void transmitGpsData() {
   const DataPacket packet = createDataPacket(sequence);
   printTrackerPacket(packet);
   const uint32_t sendStartedAt = millis();
-  if (!sendBinaryPacket(&packet, sizeof(packet))) {
+  bool ackReceived = false;
+  if (sendBinaryPacket(&packet, sizeof(packet))) {
+    digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
+    ackReceived = waitForAck(packet, sendStartedAt);
+  } else {
     Serial.println("Pengiriman paket data gagal.");
-    return;
   }
-  digitalWrite(LED_BUILTIN, !digitalRead(LED_BUILTIN));
-  waitForAck(packet, sendStartedAt);
+
+  const uint32_t delayMs = scheduleNextSendDelayMs(ackReceived);
+  nextSendDueMs = millis() + delayMs;
+  Serial.printf("Kirim berikutnya dalam %lu ms (gagal berturut-turut: %u)\n",
+                static_cast<unsigned long>(delayMs), consecutiveAckFailures);
 }
 
 }  // namespace
@@ -436,9 +466,7 @@ void loop() {
     return;
   }
 
-  const uint32_t now = millis();
-  if (now - lastSendTime >= LORA_SEND_INTERVAL_MS) {
-    lastSendTime = now;
+  if (static_cast<int32_t>(millis() - nextSendDueMs) >= 0) {
     transmitGpsData();
   }
 }
