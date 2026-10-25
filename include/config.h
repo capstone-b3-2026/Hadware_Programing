@@ -15,16 +15,14 @@
 
 // Modul LoRa EBYTE E220-900T22D (chip LLCC68/SX1262), komunikasi UART transparan
 // (bukan SPI). Ketiga node wajib memakai kanal dan pengaturan yang sama.
-// LORA_CHANNEL menentukan frekuensi aktual; cek nilai yang tercetak di Serial
-// Monitor saat boot dan sesuaikan dengan aturan pita frekuensi di lokasi pemakaian.
+// LORA_CHANNEL memilih kanal. Helper getChannelDescription() pustaka lama bisa
+// salah band bila FREQUENCY_* tidak ditetapkan; real hanya mencetak kanal/profil.
+// Kesesuaian frekuensi dan antena wajib diperiksa pada modul sebenarnya.
 #define LORA_CHANNEL 70
 #define LORA_ADDRESS_HIGH 0x00
 #define LORA_ADDRESS_LOW 0x00
 #define LORA_UART_BAUD_RATE UART_BPS_RATE_9600
-// Daya pancar (POWER_22 = 22 dBm, maksimum modul ini) di-hardcode langsung di
-// initializeLoRa() masing-masing file .cpp, bukan lewat macro di sini - semua
-// varian yang aktif (pendaki_optimized/base_optimized/pendaki_real/base_real/
-// relay_optimized/relay_real) sekarang sama-sama pakai daya maksimum.
+// Real: REAL_TX_POWER_DBM di real_config.h (default 22). Optimized tetap legacy.
 
 // Sambungan UART modul E220 ke ESP32 Dev Module. Dipetakan ke UART1 lewat GPIO
 // matrix ESP32 sehingga bisa memakai pin GPIO apa saja (bukan pin UART1 default).
@@ -66,7 +64,9 @@
 // lagi ke nilai terakhir yang masih valid. Itulah kecepatan kirim maksimum
 // yang realistis (RSSI tetap terpercaya), beda dari LORA_RECEIVE_SETTLE_MS
 // yang mengatur sisi baca di base/relay.
+#ifndef LORA_MIN_SEND_GAP_MS
 #define LORA_MIN_SEND_GAP_MS 300UL
+#endif
 
 // GPS hanya dipakai oleh node tracker (board pendaki), lewat UART2 bawaan ESP32
 // (label silkscreen "RX2"/"TX2" di kebanyakan board). GPS_TX_PIN opsional/jarang
@@ -92,7 +92,7 @@
 #define RELAY_CACHE_SIZE 8
 
 // --- relay_real.cpp ---
-// Relay menunggu ACK langsung dari base sebelum meneruskan paket.
+// Real v2: relay GPS dijadwalkan berjitter TANPA menunggu ACK.
 #define RELAY_FORWARD_DELAY_MS 600UL
 #define RELAY_ACK_FORWARD_DELAY_MS 30UL
 
@@ -107,7 +107,7 @@
 #define RELAY_REAL_CACHE_TTL_MS 15000UL
 #define RELAY_REAL_CACHE_SIZE 32
 
-// --- Dipakai HANYA oleh varian "_real" (pendaki_real.cpp/base_real.cpp) dan relay ---
+// --- Interval GPS real. Pengaturan ACK lama di bawah disimpan untuk referensi ---
 // Mode fire-and-forget (pendaki_optimized.cpp/base_optimized.cpp) sengaja
 // tidak memakai nilai-nilai ini karena tidak ada ACK/interval tetap sama
 // sekali di mode itu. Lihat MODE_OPTIMIZED_VS_REAL.md bagian "Logika mode real".

@@ -1,5 +1,9 @@
 # Beda Mode `optimized` vs `real`
 
+> Catatan 25 Oktober 2026: uraian di bawah adalah arsip real v1 (ACK+RTT GPS).
+> Real v2 yang sekarang dipakai tidak menunggu ACK GPS; hanya SOS yang di-ACK
+> otomatis oleh base. Acuan terkini: [REAL_FIRMWARE.md](REAL_FIRMWARE.md).
+
 Project ini punya dua tier firmware untuk role **pendaki**, **base**, dan **relay**. Dokumen ini fokus menjelaskan **apa bedanya**, **kapan pakai yang mana**, dan **apa dampaknya ke peta live**. Untuk detail wiring/pin, lihat [`README.md`](README.md); untuk riwayat kenapa kedua mode ini ada, lihat [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md) poin 7-11.
 
 ## Ringkasan

@@ -6,8 +6,10 @@ from __future__ import annotations
 import argparse
 import csv
 import json
+import math
 import sys
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -24,7 +26,7 @@ MAP_VIEWER_PATH = Path(__file__).parent / "map_viewer.html"
 MAX_HISTORY_ROWS = 5000
 
 history_lock = threading.Lock()
-# Keyed by "node_id:sequence" supaya gampang di-cap ke MAX_HISTORY_ROWS terlama.
+# Receive timestamp keeps reboots / SOS rows with repeated GPS sequence distinct.
 history: dict[str, dict[str, str]] = {}
 
 
@@ -68,7 +70,7 @@ def start_web_server(port: int) -> None:
 
 
 def record_history(row: dict[str, str]) -> None:
-    key = f"{row['node_id']}:{row['sequence']}"
+    key = f"{row['node_id']}:{row.get('boot_id', '')}:{row['pc_received_utc']}"
     with history_lock:
         history[key] = dict(row)
         while len(history) > MAX_HISTORY_ROWS:
@@ -98,6 +100,9 @@ FIELDNAMES = [
     "rssi_dbm",
     "missing_since_previous",
     "total_missing",
+    "battery_pct",
+    "sos",
+    "boot_id",
 ]
 
 
@@ -120,10 +125,26 @@ def select_port(requested: str | None) -> str:
 
 
 def parse_data(parts: list[str]) -> dict[str, str] | None:
-    if len(parts) != 19:
+    if len(parts) < 19 or parts[0] != "CSV_DATA":
         return None
 
     values = parts[1:]
+    try:
+        for index in (0, 1, 4, 5, 6, 7, 13, 16, 17):
+            if int(values[index]) < 0:
+                return None
+        if not 1 <= int(values[1]) <= 254 or int(values[4]) > 4 or int(values[7]) > 31:
+            return None
+        for index in (9, 10, 11, 12, 14, 15):
+            if values[index] not in ("", "-") and not math.isfinite(float(values[index])):
+                return None
+        if len(values) > 18 and values[18] not in ("", "-", "255", "-1"):
+            if not 0 <= float(values[18]) <= 100:
+                return None
+        if len(values) > 19 and values[19] not in ("0", "1"):
+            return None
+    except (ValueError, OverflowError):
+        return None
     row = dict.fromkeys(FIELDNAMES, "")
     row.update(
         {
@@ -146,6 +167,8 @@ def parse_data(parts: list[str]) -> dict[str, str] | None:
             "rssi_dbm": values[15],
             "missing_since_previous": values[16],
             "total_missing": values[17],
+            "battery_pct": values[18] if len(values) > 18 else "",
+            "sos": values[19] if len(values) > 19 else "",
         }
     )
     return row
@@ -171,10 +194,10 @@ def main() -> int:
     parser.add_argument(
         "--mode",
         choices=["optimized", "real"],
-        default="optimized",
+        default="real",
         help=(
             "Tier firmware base yang sedang disambung: 'optimized' (fire-and-forget, "
-            "default) atau 'real' (ACK+RTT). Dipakai peta live untuk membedakan gaya "
+            "legacy) atau 'real' (GPS satu arah, ACK hanya SOS; default). Dipakai peta live untuk membedakan gaya "
             "tampilan titik - lihat README."
         ),
     )
@@ -194,7 +217,8 @@ def main() -> int:
         start_web_server(args.web_port)
     print("Tekan Ctrl+C untuk berhenti dengan aman.\n")
 
-    with serial.Serial(port, args.baud, timeout=1) as device, output_path.open(
+    boot_ids: dict[int, str] = {}
+    with output_path.open(
         "a", newline="", encoding="utf-8"
     ) as output_file:
         writer = csv.DictWriter(output_file, fieldnames=FIELDNAMES)
@@ -204,45 +228,68 @@ def main() -> int:
 
         try:
             while True:
-                raw = device.readline().decode("utf-8", errors="replace").strip()
-
-                if not raw.startswith("CSV_DATA,"):
-                    continue
-
-                row = parse_data(next(csv.reader([raw])))
-                if row is None:
-                    continue
-                row["mode"] = args.mode
-
-                sequence = int(row["sequence"])
-                node_id = int(row["node_id"])
-
-                base_uptime_ms = int(row["base_received_uptime_ms"])
-                previous_uptime_ms = last_base_uptime_ms.get(node_id)
-                inter_arrival_ms = (
-                    base_uptime_ms - previous_uptime_ms
-                    if previous_uptime_ms is not None
-                    else None
-                )
-                last_base_uptime_ms[node_id] = base_uptime_ms
-                row["inter_arrival_ms"] = (
-                    "" if inter_arrival_ms is None else str(inter_arrival_ms)
-                )
-
-                print(
-                    f"{row['node_name']} #{sequence} | "
-                    f"Jalur {row['route']} | "
-                    f"GPS {row['latitude']}, {row['longitude']} | "
-                    f"RSSI {row['rssi_dbm']} dBm | "
-                    f"Jarak antar-paket {inter_arrival_ms if inter_arrival_ms is not None else '-'} ms"
-                )
-                write_row(writer, output_file, row)
+                try:
+                    with serial.Serial(port, args.baud, timeout=1) as device:
+                        last_base_uptime_ms.clear()
+                        boot_ids.clear()
+                        print(f"Terhubung {port}; jangan buka port ini bersamaan dengan ingest dashboard.")
+                        for raw in serial_lines(device):
+                            try:
+                                parts = next(csv.reader([raw]))
+                            except (csv.Error, StopIteration):
+                                continue
+                            if len(parts) == 3 and parts[0] == "CSV_BOOT":
+                                try:
+                                    node = int(parts[1])
+                                    if 1 <= node <= 254 and int(parts[2]) > 0:
+                                        boot_ids[node] = parts[2]
+                                        last_base_uptime_ms.pop(node, None)
+                                except ValueError:
+                                    pass
+                                continue
+                            row = parse_data(parts)
+                            if row is None:
+                                continue
+                            row["mode"] = args.mode
+                            node_id = int(row["node_id"])
+                            row["boot_id"] = boot_ids.get(node_id, "")
+                            base_uptime = int(row["base_received_uptime_ms"])
+                            previous = last_base_uptime_ms.get(node_id)
+                            interval = None if previous is None or base_uptime < previous else base_uptime - previous
+                            last_base_uptime_ms[node_id] = base_uptime
+                            row["inter_arrival_ms"] = "" if interval is None else str(interval)
+                            print(f"{row['node_name']} #{row['sequence']} | {row['route']} | "
+                                  f"RSSI {row['rssi_dbm']} | SOS {row['sos'] or '-'}")
+                            write_row(writer, output_file, row)
+                except (serial.SerialException, OSError) as exc:
+                    print(f"Serial terputus/tidak tersedia: {exc}. Coba lagi 2 detik...", file=sys.stderr)
+                    time.sleep(2)
 
         except KeyboardInterrupt:
             print("\nMenghentikan logger...")
 
     print(f"Data aman tersimpan di {output_path.resolve()}")
     return 0
+
+
+def serial_lines(device):
+    """Bounded framing retains a partial line across read timeouts."""
+    pending = bytearray()
+    dropping = False
+    while True:
+        chunk = device.read(1)
+        if not chunk:
+            continue
+        if chunk == b"\n":
+            if not dropping:
+                yield pending.decode("utf-8", errors="replace").strip()
+            pending.clear()
+            dropping = False
+        elif not dropping:
+            pending.extend(chunk)
+            if len(pending) > 2048:
+                pending.clear()
+                dropping = True
 
 
 if __name__ == "__main__":

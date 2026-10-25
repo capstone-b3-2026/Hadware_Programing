@@ -1,5 +1,9 @@
 # Riwayat Troubleshooting Project Ini
 
+> Riwayat berikut memuat perilaku firmware lama. Perubahan real v2, hasil tes,
+> dan batas pengujian terbaru ada di [REAL_FIRMWARE.md](REAL_FIRMWARE.md).
+> ACK setiap GPS/RTT tidak lagi dipakai; ACK hanya untuk SOS.
+
 Dokumen ini merangkum semua masalah yang ditemukan dan diperbaiki selama pengembangan firmware LoRa GPS ini, secara kronologis, supaya siapa pun (termasuk diri sendiri di masa depan) tidak perlu mengulang proses debugging yang sama. Diakhiri dengan tabel parameter optimal hasil pengujian nyata di hardware.
 
 ## 1. Migrasi dari modul LoRa SPI (SX1276) ke UART (EBYTE E220)

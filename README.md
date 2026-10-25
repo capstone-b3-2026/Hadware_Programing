@@ -1,5 +1,10 @@
 # ESP32 LoRa GPS Tracker (Pendaki, Base, Relay)
 
+Firmware operasional saat ini adalah **real v2: GPS satu arah latest-wins,
+hanya SOS dikonfirmasi otomatis oleh base**. Panduan terkini, hasil tes, batas
+validasi, dan fitur tombol/baterai yang belum terpasang: [REAL_FIRMWARE.md](REAL_FIRMWARE.md).
+Penjelasan ACK+RTT GPS di bagian historis bukan perilaku real v2.
+
 Modul LoRa: EBYTE E220-900T22D (UART). Nilai parameter ada di [`include/config.h`](include/config.h).
 
 ## Environment
@@ -7,7 +12,7 @@ Modul LoRa: EBYTE E220-900T22D (UART). Nilai parameter ada di [`include/config.h
 | Environment | Fungsi |
 |---|---|
 | `pendaki_optimized` / `base_optimized` / `relay_optimized` | Uji throughput: kirim tanpa ACK. |
-| `pendaki_real` / `base_real` / `relay_real` | Lapangan: ACK + RTT, interval berkala. Belum di-flash. |
+| `pendaki_real` / `base_real` / `relay_real` | Default: GPS satu arah berkala, ACK hanya SOS; wire v2. Revisi ini belum di-flash. |
 
 ## Pin
 

@@ -1,0 +1,163 @@
+// Uji GPS saja (tanpa LoRa/OLED): tampilkan data mentah NMEA dari modul GPS dan
+// ringkasan status tiap 2 detik beserta diagnosis kalau bermasalah. Pin dan baud
+// diambil dari config.h, sama persis dengan firmware pendaki.
+// Buka Serial Monitor 115200 baud.
+
+#include <Arduino.h>
+#include <TinyGPSPlus.h>
+
+#include "config.h"
+
+namespace {
+
+constexpr uint32_t STATUS_EVERY_MS = 2000;
+constexpr uint32_t DROPOUT_MS = 2500;
+
+TinyGPSPlus gps;
+HardwareSerial gpsSerial(2);
+
+uint32_t totalBytes = 0;
+uint32_t bytesAtLastStatus = 0;
+uint32_t lastByteMs = 0;
+uint32_t lastStatusMs = 0;
+uint32_t dropouts = 0;
+bool hadData = false;
+bool inDropout = false;
+
+const char *diagnose() {
+  if (totalBytes == 0) {
+    return "TIDAK ADA DATA. Cek: TX modul GPS -> pin RX ESP32 (GPS_RX_PIN), GND GPS ke GND ESP32, VCC stabil.";
+  }
+  if (inDropout) {
+    return "DATA BERHENTI. Modul GPS kemungkinan reset: kontak VCC/GND kendor atau daya tidak stabil.";
+  }
+  if (gps.passedChecksum() == 0 && gps.charsProcessed() > 200) {
+    return "Data masuk tapi rusak semua. Cek baud (GPS_BAUD_RATE), kabel, atau daya.";
+  }
+  if (!gps.location.isValid()) {
+    return "GPS hidup, belum dapat posisi. Bawa ke luar ruangan dan tunggu (cold start bisa beberapa menit).";
+  }
+  return "FIX OK.";
+}
+
+void printStatus(uint32_t now) {
+  const uint32_t received = totalBytes - bytesAtLastStatus;
+  bytesAtLastStatus = totalBytes;
+
+  Serial.printf("\n[status] byte=%lu (+%lu) | kalimat valid=%lu gagal=%lu | putus=%lu | sat=",
+                static_cast<unsigned long>(totalBytes), static_cast<unsigned long>(received),
+                static_cast<unsigned long>(gps.passedChecksum()),
+                static_cast<unsigned long>(gps.failedChecksum()),
+                static_cast<unsigned long>(dropouts));
+  if (gps.satellites.isValid()) {
+    Serial.printf("%lu", static_cast<unsigned long>(gps.satellites.value()));
+  } else {
+    Serial.print("-");
+  }
+  if (gps.hdop.isValid()) {
+    Serial.printf(" | HDOP=%.2f", gps.hdop.hdop());
+  }
+  if (gps.location.isValid()) {
+    Serial.printf(" | %.7f, %.7f (umur %lu ms)", gps.location.lat(), gps.location.lng(),
+                  static_cast<unsigned long>(gps.location.age()));
+  }
+  Serial.printf("\n[diagnosis] %s\n", diagnose());
+  (void)now;
+}
+
+}  // namespace
+
+// Ukur keadaan listrik sebuah pin TANPA UART: dengan pull-down/pull-up internal
+// dibedakan "didorong HIGH", "didorong LOW", atau "mengambang (tidak tersambung)",
+// lalu dihitung berapa kali sinyal berganti selama ~2 dtk (data GPS = banyak).
+void probePin(int pin, const char *name) {
+  pinMode(pin, INPUT_PULLDOWN);
+  delay(5);
+  const int withPulldown = digitalRead(pin);
+  pinMode(pin, INPUT_PULLUP);
+  delay(5);
+  const int withPullup = digitalRead(pin);
+
+  uint32_t edges = 0;
+  int last = withPullup;
+  const uint32_t start = millis();
+  while (millis() - start < 2000) {
+    const int v = digitalRead(pin);
+    if (v != last) {
+      edges++;
+      last = v;
+    }
+    delayMicroseconds(50);
+  }
+
+  const char *state = "?";
+  if (withPulldown == 1 && withPullup == 1) state = "DIDORONG HIGH (ada perangkat aktif, idle)";
+  else if (withPulldown == 0 && withPullup == 0) state = "DIDORONG LOW (ke GND / perangkat mati)";
+  else if (withPulldown == 0 && withPullup == 1) state = "MENGAMBANG (tidak tersambung ke apa pun)";
+  Serial.printf("  %s (GPIO%d): %s | perubahan sinyal 2 dtk: %lu%s\n", name, pin, state,
+                static_cast<unsigned long>(edges), edges > 20 ? "  <-- ADA DATA" : "");
+}
+
+void setup() {
+  Serial.begin(115200);
+  delay(500);
+  Serial.println("\n--- UJI PIN (tanpa UART) ---");
+  probePin(GPS_RX_PIN, "pin RX ESP32, harusnya dari TX GPS");
+  probePin(GPS_TX_PIN, "pin TX ESP32, kalau ada data = kabel tertukar");
+  Serial.printf("\n=== UJI GPS: RX ESP32=%d (dari TX GPS), TX ESP32=%d, baud %d ===\n",
+                GPS_RX_PIN, GPS_TX_PIN, GPS_BAUD_RATE);
+  gpsSerial.setRxBufferSize(1024);
+
+  // Coba kedua kemungkinan pemasangan kabel: TX GPS di GPS_RX_PIN (benar) atau di
+  // GPS_TX_PIN (tertukar), lalu pakai yang benar-benar mengeluarkan byte.
+  const int candidates[2] = {GPS_RX_PIN, GPS_TX_PIN};
+  uint32_t got[2] = {0, 0};
+  Serial.println("--- COBA BACA UART DI KEDUA PIN ---");
+  for (int i = 0; i < 2; ++i) {
+    gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, candidates[i], candidates[1 - i]);
+    const uint32_t start = millis();
+    while (millis() - start < 3000) {
+      while (gpsSerial.available()) {
+        gpsSerial.read();
+        got[i]++;
+      }
+    }
+    gpsSerial.end();
+    Serial.printf("  RX di GPIO%d: %lu byte dalam 3 dtk\n", candidates[i],
+                  static_cast<unsigned long>(got[i]));
+  }
+  const int rxPin = got[1] > got[0] ? candidates[1] : candidates[0];
+  const int txPin = rxPin == candidates[0] ? candidates[1] : candidates[0];
+  if (got[0] == 0 && got[1] == 0) {
+    Serial.println("  Kedua pin tidak menerima byte apa pun.");
+  } else if (rxPin != GPS_RX_PIN) {
+    Serial.printf("  >>> KABEL TERTUKAR: TX GPS ada di GPIO%d, bukan GPIO%d (sesuai config.h).\n",
+                  rxPin, GPS_RX_PIN);
+  } else {
+    Serial.println("  Kabel benar: TX GPS di pin yang sesuai config.h.");
+  }
+  gpsSerial.begin(GPS_BAUD_RATE, SERIAL_8N1, rxPin, txPin);
+}
+
+void loop() {
+  while (gpsSerial.available()) {
+    const char c = static_cast<char>(gpsSerial.read());
+    totalBytes++;
+    lastByteMs = millis();
+    hadData = true;
+    inDropout = false;
+    gps.encode(c);
+    Serial.write(c);
+  }
+
+  const uint32_t now = millis();
+  if (hadData && !inDropout && now - lastByteMs > DROPOUT_MS) {
+    inDropout = true;
+    dropouts++;
+    Serial.println("\n[!] Data GPS berhenti mengalir.");
+  }
+  if (now - lastStatusMs >= STATUS_EVERY_MS) {
+    lastStatusMs = now;
+    printStatus(now);
+  }
+}

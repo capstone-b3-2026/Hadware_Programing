@@ -1,5 +1,9 @@
 # Parameter Sistem: Penjelasan dan Panduan Tuning
 
+> Real v2 memakai `include/real_config.h` selain pin/interval di `config.h`.
+> Parameter ACK/RTT GPS lama di dokumen ini tidak dipakai real v2.
+> Lihat [REAL_FIRMWARE.md](REAL_FIRMWARE.md) untuk konfigurasi operasional terkini.
+
 Dokumen ini menjelaskan **semua parameter yang bisa di-tuning** di firmware ini, apa efeknya, dan kapan perlu diubah. Nilai yang benar-benar dipakai ada di [`include/config.h`](include/config.h) dan di `initializeLoRa()` masing-masing file `src/*.cpp` — dokumen ini cuma penjelasannya, jadi kalau ada nilai yang diubah di `config.h`, perbarui juga tabel di bawah supaya tidak menyimpang.
 
 Untuk beda mode `_optimized` vs `_real`, lihat [`MODE_OPTIMIZED_VS_REAL.md`](MODE_OPTIMIZED_VS_REAL.md). Untuk riwayat kenapa nilai-nilai ini dipilih, lihat [`TROUBLESHOOTING.md`](TROUBLESHOOTING.md).

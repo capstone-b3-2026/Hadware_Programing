@@ -4,3 +4,11 @@
 .vscode/launch.json
 .vscode/ipch/
 data/*.csv
+
+# Generated Python files and local-only mechanical design / inspection outputs.
+__pycache__/
+*.py[cod]
+/hardware/
+/output/
+/tmp/
+/result.json
