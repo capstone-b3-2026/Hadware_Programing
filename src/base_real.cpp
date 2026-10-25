@@ -8,6 +8,7 @@ namespace {
 Radio radio;
 TxQueue outgoing;
 BaseNode nodes[MAX_NODE_ID + 1]{};
+RelayStatusCache relayBatteryCache;
 uint32_t nextInit = 0, nextStats = 0, lateGps = 0, retiredBoot = 0, sosDuplicates = 0;
 
 void emit(const BaseNode &n, uint32_t now, uint32_t gap) {
@@ -32,6 +33,16 @@ void emit(const BaseNode &n, uint32_t now, uint32_t gap) {
   Serial.println();
 }
 void handle(const Packet &p, int16_t rssi, uint32_t now) {
+  if (p.type == Type::RelayStatus) {
+    if (!relayBatteryCache.accept(p)) return;
+    Packet status = p; ageRelayStatus(status, 0);
+    char route[48], line[256]; routeLabel(status, route, sizeof(route));
+    const int length = formatRelayBattery(line, sizeof(line), status, route, now, rssi);
+    if (length > 0 && static_cast<size_t>(length) < sizeof(line)) Serial.print(line);
+    const int human = formatRelayBatteryHuman(line, sizeof(line), status, route, rssi);
+    if (human > 0 && static_cast<size_t>(human) < sizeof(line)) Serial.print(line);
+    return;  // No tracker indexing, CSV_DATA, SOS ACK, or tracker PDR updates.
+  }
   if (p.type == Type::SosAck) return;
   BaseNode &n = nodes[p.nodeId];
   const BaseResult result = acceptAtBase(n, p, rssi, now);
@@ -71,6 +82,8 @@ void loop() {
     nextStats = now + 30000; radioStats(radio, outgoing.overflows);
     Serial.printf("CSV_BASE_STATS,%lu,%lu,%lu\n", static_cast<unsigned long>(lateGps),
                   static_cast<unsigned long>(retiredBoot), static_cast<unsigned long>(sosDuplicates));
+    Serial.printf("CSV_RELAY_BATTERY_STATS,BASE,%lu,%lu\n",
+        static_cast<unsigned long>(relayBatteryCache.dropped), static_cast<unsigned long>(relayBatteryCache.full));
   }
   delay(1);
 }

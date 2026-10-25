@@ -1,7 +1,14 @@
 # Firmware operasional real v2
 
 Kode utama: `Documents/Capstone_2026/Hadware_capstone`. Salinan OneDrive tidak
-disinkronkan otomatis. Gunakan hanya `pendaki_real`, `relay_real`, `base_real`.
+disinkronkan otomatis. Gunakan varian `*_real`, bukan optimized.
+Untuk sensor INA219 tersedia `pendaki_real_ina219` dan `relay_real_ina219`,
+berpasangan dengan `base_real`: [wiring dan kalibrasi INA219](INA219_REAL.md).
+
+`relay_real` belum memakai sensor baterai dan tidak mengirim persentase palsu.
+Penerimaan/penerusan status baterai generik ke terminal base tetap tersedia
+untuk sensor seperti INA219: [RELAY_BATTERY.md](RELAY_BATTERY.md).
+Tidak ada integrasi web baru.
 
 ## Perilaku yang disepakati
 
@@ -72,6 +79,10 @@ diuji adalah `CSV_DATA` beserta dua kolom opsional. Tidak ada perubahan source
 frontend/backend dashboard. Emit SOS dapat mengulang sequence GPS terakhir;
 event SOS bukan paket GPS baru. Counter missing menghitung gap realtime yang
 tidak dipulihkan oleh paket terlambat, bukan PDR historis semua paket di udara.
+
+Tambahan `CSV_RELAY_BATTERY` khusus status sumber relay dan tidak masuk
+`CSV_DATA`/posisi pendaki. Base juga mencetak baris human-readable `RELAY R...`.
+Ini hanya terminal base; logger/peta/dashboard lama belum mengonsumsi statusnya.
 
 Logger lokal menerima 18/20 kolom, mempertahankan potongan baris saat timeout,
 mengabaikan baris rusak dan mencoba menyambung ulang USB. Jangan jalankan logger

@@ -81,7 +81,7 @@ struct BaseResult {
 // Pure decision path shared by the real base and native regression tests.
 inline BaseResult acceptAtBase(BaseNode &n, const Packet &p, int16_t rssi, uint32_t now) {
   BaseResult result;
-  if (p.type == Type::SosAck) return result;
+  if (p.type != Type::Gps && p.type != Type::Sos) return result;
   uint32_t oldBoot = n.cursor.boot;
   if (!n.cursor.selectBoot(p.bootId)) { result.oldBoot = true; return result; }
   result.bootChanged = oldBoot != n.cursor.boot;
@@ -113,6 +113,7 @@ struct RelayState {
   uint32_t sosAttempt = 0, ackAttempt = 0;
   uint32_t observedEvent = 0;
   bool receive(const Packet &p, uint16_t relayId) {
+    if (p.type == Type::RelayStatus) return false;  // handled in a separate namespace/cache
     if (p.type == Type::SosAck && p.bootId != cursor.boot) return false;
     const uint32_t oldBoot = cursor.boot;
     if (!cursor.selectBoot(p.bootId)) return false;
@@ -141,25 +142,28 @@ class TxQueue {
  public:
   static constexpr size_t CAPACITY = 32;
   uint32_t overflows = 0;
-  bool put(const Packet &p, uint32_t at) {
-    Slot *empty = nullptr, *gpsVictim = nullptr;
+  bool put(const Packet &p, uint32_t at, uint32_t queuedAt = UINT32_MAX) {
+    if (queuedAt == UINT32_MAX) queuedAt = at;
+    Slot *empty = nullptr, *gpsVictim = nullptr, *statusVictim = nullptr;
     for (auto &s : slots_) {
       if (!s.used) { if (!empty) empty = &s; continue; }
       if (s.packet.type == Type::Gps) gpsVictim = &s;
+      if (s.packet.type == Type::RelayStatus) statusVictim = &s;
       if (s.packet.nodeId != p.nodeId || s.packet.type != p.type) continue;
-      if (p.type == Type::Gps || (s.packet.bootId == p.bootId &&
+      if (latestOnly(p) || (s.packet.bootId == p.bootId &&
           s.packet.eventId == p.eventId && s.packet.attempt == p.attempt)) {
-        if (p.type == Type::Gps) { s.packet = p; s.at = at; }
+        if (latestOnly(p)) { s.packet = p; s.at = at; s.queuedAt = queuedAt; }
         return true;  // do not postpone a duplicate SOS/ACK already queued
       }
       if (s.packet.bootId != p.bootId || newer(p.eventId, s.packet.eventId) ||
           (p.eventId == s.packet.eventId && newer(p.attempt, s.packet.attempt))) {
-        s.packet = p; s.at = at; return true;
+        s.packet = p; s.at = at; s.queuedAt = queuedAt; return true;
       }
     }
-    if (!empty && p.type != Type::Gps) empty = gpsVictim;
+    if (!empty && p.type != Type::RelayStatus) empty = statusVictim;
+    if (!empty && p.type != Type::Gps && p.type != Type::RelayStatus) empty = gpsVictim;
     if (!empty) { ++overflows; return false; }
-    empty->used = true; empty->packet = p; empty->at = at; return true;
+    empty->used = true; empty->packet = p; empty->at = at; empty->queuedAt = queuedAt; return true;
   }
   const Packet *peek(uint32_t now) {
     selected_ = nullptr;
@@ -173,14 +177,52 @@ class TxQueue {
     return selected_ ? &selected_->packet : nullptr;
   }
   void sent() { if (selected_) selected_->used = false; selected_ = nullptr; }
-  void discardOldBoot(uint16_t node, uint32_t boot) {
+  bool empty() const {
+    for (const auto &s : slots_) if (s.used) return false;
+    return true;
+  }
+  uint32_t selectedAgeMs(uint32_t now) const { return selected_ ? now - selected_->queuedAt : 0; }
+  void discardOldBoot(uint16_t node, uint32_t boot, bool relayStatus = false) {
     for (auto &s : slots_)
-      if (s.used && s.packet.nodeId == node && s.packet.bootId != boot) s.used = false;
+      if (s.used && s.packet.nodeId == node && s.packet.bootId != boot &&
+          (s.packet.type == Type::RelayStatus) == relayStatus) s.used = false;
   }
  private:
-  struct Slot { bool used = false; Packet packet{}; uint32_t at = 0; };
+  struct Slot { bool used = false; Packet packet{}; uint32_t at = 0, queuedAt = 0; };
   Slot slots_[CAPACITY]{};
   Slot *selected_ = nullptr;
-  static int priority(const Packet &p) { return p.type == Type::SosAck ? 3 : p.type == Type::Sos ? 2 : 1; }
+  static bool latestOnly(const Packet &p) { return p.type == Type::Gps || p.type == Type::RelayStatus; }
+  static int priority(const Packet &p) {
+    return p.type == Type::SosAck ? 3 : p.type == Type::Sos ? 2 : p.type == Type::Gps ? 1 : 0;
+  }
+};
+
+// Relay IDs must NEVER index the tracker array (IDs may overlap or exceed 254).
+// Fixed capacity is explicit; full cache does not silently accept duplicates.
+class RelayStatusCache {
+ public:
+  static constexpr size_t CAPACITY = 32;
+  uint32_t dropped = 0, full = 0;
+  bool isNew(const Packet &p) const {
+    if (p.type != Type::RelayStatus) return false;
+    for (const auto &s : slots_) {
+      if (s.id != p.nodeId) continue;
+      return p.bootId > s.boot || (p.bootId == s.boot && newer(p.sequence, s.sequence));
+    }
+    return true;
+  }
+  bool accept(const Packet &p) {
+    if (!isNew(p)) { ++dropped; return false; }
+    Slot *empty = nullptr;
+    for (auto &s : slots_) {
+      if (s.id == p.nodeId) { s.boot = p.bootId; s.sequence = p.sequence; return true; }
+      if (!s.id && !empty) empty = &s;
+    }
+    if (!empty) { ++full; return false; }
+    empty->id = p.nodeId; empty->boot = p.bootId; empty->sequence = p.sequence; return true;
+  }
+ private:
+  struct Slot { uint16_t id = 0; uint32_t boot = 0, sequence = 0; };
+  Slot slots_[CAPACITY]{};
 };
 }  // namespace RealProtocol

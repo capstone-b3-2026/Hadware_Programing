@@ -97,9 +97,9 @@ class Radio {
   bool stallReported_ = false;
 };
 
-inline uint32_t nextBootId() {
+inline uint32_t nextBootId(const char *storageNamespace = "real_tracker") {
   Preferences storage;
-  if (!storage.begin("real_tracker", false)) return 0;
+  if (!storage.begin(storageNamespace, false)) return 0;
   const uint32_t previous = storage.getUInt("boot", 0);
   uint32_t next = previous == UINT32_MAX ? 0 : previous + 1;
   if (next && storage.putUInt("boot", next) != sizeof(next)) next = 0;

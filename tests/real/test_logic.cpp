@@ -29,7 +29,7 @@ void testWire() {
   p.nodeId = 0; seal(p); CHECK(!valid(p));
   p.nodeId = 254; seal(p); CHECK(valid(p));
   p.nodeId = 255; seal(p); CHECK(!valid(p));
-  p = gpsPacket(); p.type = static_cast<Type>(4); seal(p); CHECK(!valid(p));
+  p = gpsPacket(); p.type = static_cast<Type>(5); seal(p); CHECK(!valid(p));
   p = gpsPacket(); p.routeLength = MAX_HOPS + 1; seal(p); CHECK(!valid(p));
   p = gpsPacket(); p.routeLength = 2; p.route[0] = p.route[1] = 101; seal(p); CHECK(!valid(p));
   p = gpsPacket(); p.batteryPct = 101; seal(p); CHECK(!valid(p));
