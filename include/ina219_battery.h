@@ -84,6 +84,9 @@ class Monitor {
         role_, REAL_INA219_ADDRESS, static_cast<double>(REAL_INA219_SHUNT_OHMS),
         static_cast<double>(REAL_INA219_CAPACITY_MAH));
     Serial.println("Battery percent ESTIMATED. BAT HELP for commands. No SOC restored across power-off.");
+#if REAL_BATTERY_NCR18650B_REFERENCE
+    Serial.println("BAT_CURVE_REFERENCE: NCR18650B 25C/0.2C graph estimate; Hippo unverified, not hardware cutoff.");
+#endif
   }
   void poll(uint32_t now) {
     const bool changed = sensor.poll(now);

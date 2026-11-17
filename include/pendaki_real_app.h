@@ -130,7 +130,13 @@ void updateDisplay(uint32_t now) {
 #if REAL_SOS_BUTTON_PIN < 0
   display.println("Tombol belum diatur");
 #endif
-  if (batteryPct <= 100) display.printf("Bat estimasi: %u%%\n", batteryPct);
+  bool batteryLow = batteryPct <= 5;
+#if defined(REAL_USE_INA219)
+  if (batteryMonitor.state(now) == GaugeState::Ok && batteryMonitor.sensor.millivolts <= 3300)
+    batteryLow = true;
+#endif
+  if (batteryPct <= 100)
+    display.printf("Bat ~%u%%%s\n", batteryPct, batteryLow ? " RENDAH" : "");
   else display.println("Baterai: belum dibaca");
 #if defined(REAL_USE_INA219)
   if (batteryMonitor.state(now) == GaugeState::Ok)

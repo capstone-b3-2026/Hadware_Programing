@@ -21,6 +21,8 @@ Modul LoRa: EBYTE E220-900T22D (UART). Nilai parameter ada di [`include/config.h
 | `pendaki_real` / `base_real` / `relay_real` | Default: GPS satu arah berkala, ACK hanya SOS; wire v2. Revisi ini belum di-flash. |
 | `pendaki_real_ina219` | Portable dengan INA219: persen estimasi di OLED dan paket GPS/SOS, V/mA di OLED/Serial. |
 | `relay_real_ina219` | Relay dengan INA219: persen/volt/status baterai ke terminal `base_real` tiap 30 detik. |
+| `oled_test` | Uji OLED SSD1306 128×64 saja: teks, penghitung detik, dan batang bergerak; SDA26/SCL14. |
+| `gps_test` | Uji GPS lewat UART RX-only: NMEA mentah, jumlah byte/checksum, satelit, fix dan umur posisi. |
 
 Untuk rakitan INA219, pilih **`pendaki_real_ina219`, `relay_real_ina219`, dan
 `base_real`**. Varian `pendaki_real`/`relay_real` tetap tersedia tanpa INA219.
@@ -56,6 +58,119 @@ GND bersama di sisi keluaran proteksi.
 | OLED | SCL | D23 |
 
 GPS dan OLED: VCC sesuai modul (GPS jangan 5 V ke pin ESP32), GND ke GND. OLED alamat `0x3C`.
+
+### Troubleshooting GPS belum terbaca
+
+Gunakan [`src/gps_test.cpp`](src/gps_test.cpp) untuk membedakan **tidak ada
+data UART** dan **data masuk tetapi belum ada fix satelit**. Pin/baud mengikuti
+`include/config.h`: TX modul GPS ke **GPIO16/D16/RX2 ESP32**, GND bersama,
+dan pada diagram pengguna **SiLacak_Tracker_R7_Schematic.pdf**, VCC U2
+terhubung ke **+3V3**. Untuk sambungan lengkap, **RX modul GPS ke
+GPIO17/D17/TX2 ESP32**. Koordinat diterima melalui TX GPS ke GPIO16; RX GPS
+berfungsi menerima perintah dari ESP32, bukan mengirim koordinat ke terminal.
+RX GPS boleh tetap terpasang selama tes; program tidak mengirim perintah
+konfigurasi GPS.
+Jangan menganggap VCC breakout identik dengan VCC chip NEO-6M. Pastikan level
+UART ke ESP32 sesuai 3,3 V; jangan memasukkan sinyal 5 V ke GPIO.
+
+Jalur yang diperiksa dari PDF R7 (nomor pin berikut adalah nomor **simbol**,
+bukan petunjuk menghitung posisi header fisik):
+
+| Titik pada diagram | Jalur |
+|---|---|
+| U2 VCC pin 1 | +3V3, dapat dibandingkan dengan TP3 |
+| U2 TX pin 3 | `SL_GPS_TX_1` → **JP5 kawat berisolasi** → `GPS_TX` → U1 RX2 / GPIO16 |
+| U2 RX pin 2 | `GPS_RX` ← U1 TX2 / GPIO17; jalur ESP32 mengirim ke GPS |
+| U2 GND pin 4 | GND, dapat dibandingkan dengan TP1 |
+| TP9 | `GPS_TX`, sisi jalur menuju RX2 ESP32 |
+
+Jika tidak ada data UART, cek **JP5** terlebih dahulu: diagram memang memerlukan
+jumper kawat pada jalur TX GPS. Dengan USB dan baterai dilepas, ukur kontinuitas
+dari TX GPS ke RX2/D16 ESP32 dan TP9; periksa kedua solderan JP5 dan soketnya.
+Jumper yang belum dipasang atau putus merupakan **kemungkinan**, bukan hasil
+pengukuran perangkat. Dengan daya aktif dan multimeter pada **V DC**, ukur
+VCC–GND langsung di U2: target diagram sekitar **3,3 V**. Ukur juga TP2–TP1
+(rail +5V) dan TP3–TP1 (rail +3V3), terutama jika rangkaian memakai boost yang
+sebelumnya dilaporkan drop. Jangan mengubah VCC U2 ke 5V hanya karena UART belum
+terbaca; periksa spesifikasi breakout aktual sebelum mengubah jalur catu.
+
+Matikan daya saat mengubah kabel. Tes GPS saja dengan sumber stabil; lepaskan
+LoRa/OLED jika diperlukan agar masalah daya tidak tercampur. Pada firmware
+base/relay, GPIO16/17 juga dipakai M0/M1 LoRa, jadi jangan berbagi jalur tersebut
+dengan GPS saat tes. Upload `gps_test` pada ESP32 yang dipasangi GPS, bukan base
+yang sedang menerima paket untuk dashboard.
+
+```powershell
+pio device list
+pio run -j 2 -e gps_test -t upload --upload-port COM7
+pio device monitor --port COM7 --baud 115200
+```
+
+Ganti `COM7` sesuai ESP32 tersebut. Tekan EN/RESET setelah monitor terbuka.
+Startup memeriksa kedua pin sekitar **10 detik** sebelum menampilkan NMEA
+berkelanjutan: GPIO16 lalu GPIO17, masing-masing hanya sebagai RX selama
+pemindaian. Pilihan pin memprioritaskan kalimat NMEA dengan checksum valid,
+bukan sekadar byte/noise. Setelah NMEA valid diterima di GPIO16 dan GPIO17
+tidak menerima byte, UART dua arah diaktifkan dengan RX ESP32 di GPIO16 dan
+TX ESP32 di GPIO17. Jika belum terkonfirmasi atau ada byte pada GPIO17, TX
+ESP32 tetap nonaktif agar tidak melawan TX GPS yang mungkin salah kabel;
+perbaiki wiring/daya lalu tekan RESET untuk mengulang pemeriksaan. Deteksi
+pada GPIO17 berarti wiring berbeda dari firmware portable yang tetap menerima
+GPS pada GPIO16; perbaiki kabel sebelum kembali ke
+`pendaki_real`/`pendaki_real_ina219`. Terminal menampilkan `LAT` dan `LON` setelah
+posisi valid; tanda `-` berarti belum tersedia, bukan koordinat nol.
+
+| Hasil log | Pemeriksaan berikutnya |
+|---|---|
+| Kedua pin `0 byte` | Ukur VCC–GND GPS saat menyala; periksa TX GPS, kabel dan solder menuju GPIO16. Menunggu satelit tidak memperbaiki jalur UART yang mati. |
+| Ada byte, `0 kalimat NMEA valid` | Cek baud (`9600` pada konfigurasi ini), output modul NMEA/UBX dan kualitas sinyal/daya. |
+| `kalimat valid` bertambah, belum fix | UART sudah terbaca. Pasang antena GPS dengan benar, letakkan antena menghadap langit terbuka dan biarkan diam. |
+| `FIX OK`, koordinat dan umur posisi terus diperbarui | Posisi GPS sudah terbaca pada tes. Jika umur terus membesar, posisi lama/basi meskipun pernah valid. |
+| `DATA BERHENTI` / `putus` bertambah | Periksa kestabilan daya, konektor, serta apakah modul reset atau output GPS berhenti. |
+
+Baud UART NEO-6 bawaan adalah 9600 8N1, tetapi modul yang pernah dikonfigurasi
+bisa berbeda ([datasheet u-blox, bagian Default settings](https://content.u-blox.com/sites/default/files/products/documents/NEO-6_DataSheet_%28GPS.G6-HW-09005%29.pdf)).
+Setelah tes, upload kembali firmware portable sesuai perangkat. Hasil build
+bukan bukti bahwa modul GPS fisik sudah mengirim NMEA atau memperoleh fix.
+Pemeriksaan 26 Oktober 2026: environment `gps_test` build SUCCESS setelah
+penambahan UART dua arah dengan pemeriksaan wiring RX-only pada startup dan
+label `LAT`/`LON`. Belum di-flash/dibaca langsung pada modul GPS pengguna pada
+pemeriksaan ini.
+
+### Uji OLED sederhana di ESP32
+
+Program: [`src/oled_test.cpp`](src/oled_test.cpp). Untuk OLED **SSD1306 I2C
+128×64, empat pin**, hubungkan VCC ke **3V3**, GND ke GND, SDA ke **GPIO26/D26**,
+dan SCK/SCL ke **GPIO14/D14**. Kedua pin sinyal berada pada deretan yang sama
+dengan D34 pada board referensi; ikuti label GPIO karena arah kiri/kanan
+bergantung orientasi board. D34 tidak dapat menjadi SCL karena hanya input.
+D27 tetap untuk tombol SOS. Pin tes ditetapkan di `src/oled_test.cpp` dan
+terpisah dari firmware portable/INA219 yang tetap menggunakan SDA22/SCL23
+di `include/config.h`. Setelah kembali ke firmware portable, pasang kembali
+kabel OLED sesuai pin firmware tersebut. Program memeriksa alamat `0x3C`,
+lalu mencoba `0x3D` bila perlu; tidak perlu memasang GPS atau LoRa untuk tes ini.
+
+Jalankan dari folder utama proyek di terminal PlatformIO:
+
+```powershell
+pio run -j 2 -e oled_test
+pio device list
+pio run -j 2 -e oled_test -t upload --upload-port COM7
+pio device monitor --port COM7 --baud 115200
+```
+
+`COM7` hanya contoh; ganti sesuai port ESP32. Setelah upload, layar seharusnya
+menampilkan **TES OLED**, alamat I2C, penghitung detik dan batang yang berubah
+panjang setiap detik. Serial Monitor mencetak `OLED tick` setiap detik. Upload
+tes menggantikan firmware pada ESP32 itu; setelah selesai, upload kembali
+`pendaki_real` atau `pendaki_real_ina219` sesuai perangkat.
+
+Jika alamat tidak terdeteksi, periksa daya dan urutan pin pada label OLED,
+lalu tekan EN/RESET. Jika alamat terdeteksi tetapi layar kosong, periksa tipe
+controller/resolusi: program ini untuk SSD1306 128×64, bukan SH1106 atau layar
+128×32. ACK I2C belum membuktikan panel menampilkan gambar. Library memakai
+`begin(..., false, false)` untuk mempertahankan bus yang sudah diinisialisasi
+dengan pin tes ([dokumentasi Adafruit](https://adafruit.github.io/Adafruit_SSD1306/html/class_adafruit___s_s_d1306.html)).
 
 ### Base dan Relay: LoRa
 
@@ -105,10 +220,52 @@ kabel baterai, bukan keluaran boost 5 V. Semua arus masuk/keluar sel harus lewat
 shunt; holder baterai kedua Waveshare tetap kosong. Lepas baterai, panel dan USB
 sebelum menyolder. Diagram ini untuk skema R7/R2 pengguna, bukan DFRobot lama.
 
-Tombol SOS portable pada skema R7 menuju GPIO27 dan GND, dengan pull-up eksternal
-10 kOhm ke 3V3. Firmware tetap `REAL_SOS_BUTTON_PIN=-1` sampai tombol terpasang;
-set `-D REAL_SOS_BUTTON_PIN=27` pada build_flags portable hanya jika wiring sesuai.
+Tombol SOS portable dikonfirmasi pengguna pada D27/GPIO27 menuju GND.
+Environment `pendaki_real` mengaktifkan `REAL_SOS_BUTTON_PIN=27`; varian
+`pendaki_real_ina219` mewarisi pengaturan ini. Firmware memakai `INPUT_PULLUP`
+(aktif LOW); pull-up eksternal 10 kOhm ke 3V3 pada skema R7 dapat tetap digunakan.
 Ini terpisah dari kalibrasi INA219.
+
+## PCB dan casing base_real
+
+**Revisi terbaru: lebar ditambah atas izin pengguna untuk jalur PCB.**
+[Compact94x55x28 prototipe cetak](hardware/base_real_case/compact_94x55_print/README.md):
+bukaan rel49mm untuk usulan PCB90x48, celah0.5mm per sisi. Jalur turun pelat
+PCB diperiksa dengan volume sapuan; bukan validasi seluruh modul sebenarnya.
+Empat dudukan M3 pitch79x38, alas2mm utuh, tutup geser berkait dan8 ventilasi.
+Modul dapat dicabut dari female sesuai konfirmasi pengguna: pasang carrier
+lebih dahulu. Ganti pasangan base/tutup lama; jangan scale STL52mm.
+
+**Referensi sebelum izin pelebaran:**94 x52 mm adalah batas LUAR casing,
+bukan ukuran ruang komponen. Review sebelumnya **94 x52 x28 mm**:
+[compact_94x52_review](hardware/base_real_case/compact_94x52_review/README.md).
+USB26 dan LoRa24 diukur dari kanan PCB ke tepi kanan konektor/mur, bukan pusat.
+Model review memiliki empat dudukan M3 pojok, pusat7.5mm dari tepi luar,
+pitch79x37mm. Pengguna akan menyesuaikan lubang PCB. Clearance solder, datum
+tinggi dan fit fisik masih perlu dicek; bukan casing final tervalidasi.
+
+**Status 21 Oktober 2026:** rakitan baru inline dengan envelope elektronik
+terbaru94 mm terlindung +11 mm konektor luar dan lebar51 masih menunggu
+detail PCB/dudukan serta datum tinggi. Model sebelumnya **Modern R3**, ukuran luar
+**98 x55 x34 mm**, tambahan2mm per sisiX/Y, dudukan5mm, alas2mm utuh,
+mur M3 masuk dari dalam, tutup geser berkait dengan delapan ventilasi:
+[inline_94x51_modern](hardware/base_real_case/inline_94x51_modern/README.md).
+STL/STEP/Blender dan coupon tersedia; jalur geser/envelope diperiksa digital,
+tetapi posisi dudukan M3 dan fit hardware belum disetujui secara fisik.
+Prototipe31mm sebelumnya tetap disimpan sebagai referensi, bukan pasangan R3.
+Jangan cetak V5 lama untuk rakitan baru.
+
+Desain sebelumnya: **casing V5 dovetail + klik samping, tanpa palang**,
+PCB bolong dipotong **105 x 50 mm**.
+Susunan foto: USB Type-C kiri, antena LoRa kanan. Penyangga10 mm; pusat
+USB24 mm dan antena25 mm dari permukaan dalam alas. Proyek KiCad:
+[`hardware/base_real/base_real_case_v5_closed.kicad_pro`](hardware/base_real/base_real_case_v5_closed.kicad_pro).
+Buka dalam aplikasi KiCad, buka PCB Editor, lalu tekan **Alt+3**.
+
+[Panduan V5, gambar, STL/STEP dan Blender](hardware/base_real_case/dovetail_v5/README.md).
+LoRa memakai STEP resmi Ebyte; ESP32 dan dudukan masih perkiraan. Ini
+prototipe uji pas, belum terbukti sesuai hardware. Firmware tidak diubah.
+V5 dipertahankan sebagai referensi sebelumnya, bukan casing siap untuk ukuran baru.
 
 ## Flash firmware real
 
@@ -182,6 +339,26 @@ berbeda. Nilai awal di `include/ina219_config.h` adalah alamat `0x40`, shunt
 Tegangan/arus dapat dibaca tanpa mengetahui kapasitas; persen awal memakai
 `VOLTAGE_ESTIMATE`, bukan otomatis coulomb counting.
 
+Untuk prototipe pendaki dan relay, environment `pendaki_real_ina219` dan
+`relay_real_ina219` sekarang memakai
+**3.350 mAh dari label baterai pengguna**, bukan hasil pengukuran kapasitas.
+Pengguna mengonfirmasi kapasitas nominal baterai keduanya sama. Nilai ini hanya
+acuan nominal sementara. Memasukkan 3.350 mAh tidak langsung menaikkan persen atau menandai
+baterai penuh: `COULOMB_SESSION` baru aktif setelah `BAT FULL` diterima.
+
+Untuk perkiraan cepat tanpa konfirmasi penuh, kedua environment INA219 mengaktifkan
+`REAL_BATTERY_NCR18650B_REFERENCE=1`: kurva perkiraan dari grafik pengosongan
+Panasonic NCR18650B pada 25 C dan beban 0,2C. **2,97 V tampil sekitar 3%**,
+3,38 V sekitar 20%, 3,60 V sekitar 50%, dan 4,20 V 100%. Pemetaan tampilan
+2,97 V = 20% sebelumnya sudah diganti. Label `RENDAH` di OLED pendaki tetap
+mengikuti tegangan <=3,30 V atau persen <=5%; persentase kedua perangkat tetap
+dikirim ke base. Relay memakai SDA21/SCL22 dan mengirim status sendiri setiap
+30 detik sebagai `CSV_RELAY_BATTERY` serta baris `RELAY R101` di terminal base.
+Titik kurva dibaca
+secara perkiraan dari grafik sel pembanding, belum dikalibrasi untuk Hippo.
+Ini bukan batas cutoff atau bukti kapasitas tersisa sebenarnya; sumber dan
+rincian ada di [INA219_REAL.md](INA219_REAL.md).
+
 1. **Periksa shunt dan sensor.** R100 berarti 0,1 ohm; R010 berarti 0,01 ohm.
    Sesuaikan `REAL_INA219_SHUNT_OHMS` dengan modul, lalu build/flash varian INA219.
    Pastikan log `BAT_INA219,PORTABLE,OK,...` atau `BAT_INA219,RELAY,OK,...` muncul.
@@ -198,10 +375,12 @@ Tegangan/arus dapat dibaca tanpa mengetahui kapasitas; persen awal memakai
    arah pengisian. Saat memakai baterai arus positif; saat mengisi bersih negatif.
    Jangan menganggap ESP32 idle berarti arus nol. Offset biarkan `0.0f` sampai
    tersedia pengukuran nol yang benar pada rangkaian uji terkontrol.
-4. **Tentukan kapasitas nyata** memakai pengujian kapasitas sel dengan cutoff
-   yang sesuai baterainya. Jangan langsung memakai angka label. Jika belum ada
-   hasil ukur, biarkan `REAL_INA219_CAPACITY_MAH=0.0f`; persentase masih estimasi
-   tegangan. Arus dan total mAh sesi tetap dicatat.
+4. **Tentukan kapasitas acuan.** Untuk prototipe pendaki dan relay, nilai nominal label
+   `REAL_INA219_CAPACITY_MAH=3350.0f` dipakai sementara sesuai pilihan pengguna.
+   Ini belum kapasitas terukur. Untuk kalibrasi, ganti dengan hasil pengujian
+   kapasitas sel pada cutoff yang sesuai baterainya. Jika kapasitas belum
+   diketahui, gunakan `0.0f`; persen tetap estimasi tegangan. Arus dan total mAh
+   sesi tetap dicatat.
 5. **Simpan parameter di environment yang tepat** pada `platformio.ini`, lalu
    build/flash lagi. Ganti flag kapasitas yang sudah ada, jangan membuat dua
    definisi. Contoh lengkap ada di [panduan konfigurasi](INA219_REAL.md#konfigurasi-dan-kalibrasi).
@@ -257,13 +436,13 @@ Di peta:
 
 ## Parameter
 
-Semua node harus sama: kanal `70`, air data rate 2.4 kbps, baud UART 9600. Daya pancar `POWER_22` (22 dBm, maksimum) di semua firmware.
+Semua node harus sama: kanal `70`, air data rate 2.4 kbps, baud UART 9600. Daya pancar `POWER_22` (22 dBm, maksimum), kecuali `pendaki_optimized` yang `POWER_17` (17 dBm) untuk mengurangi beban arus. Daya tidak harus sama antar-node.
 
 ### Optimized
 
 | Parameter | Nilai | Keterangan |
 |---|---|---|
-| `LORA_MIN_SEND_GAP_MS` | 300 ms | Jeda antar-kirim pendaki; juga jeda forward `relay_optimized`. Di bawah ~260 ms RSSI rusak. |
+| `LORA_MIN_SEND_GAP_MS` | 600 ms | Jeda antar-kirim pendaki; juga jeda forward `relay_optimized`. Di bawah ~500 ms RSSI rusak (-207 dBm). Hasil sapuan 25 Sep 2026, lihat TROUBLESHOOTING.md poin 12. |
 | `LORA_RECEIVE_SETTLE_MS` | 100 ms | Batas tunggu sisa byte satu paket di penerima. |
 | `RELAY_CACHE_TTL_MS` / `RELAY_CACHE_SIZE` | 30000 ms / 8 | Cache dedup `relay_optimized`. |
 

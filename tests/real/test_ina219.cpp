@@ -11,6 +11,26 @@ static int assertions = 0;
 #define NEAR(a,b,t) CHECK(fabsf((a)-(b)) < (t))
 
 void mathTests() {
+  // Reference graph estimates must preserve low/empty/unknown states.
+  Estimate nearEmpty(3350);
+  CHECK(nearEmpty.sample(0, 2970, 4.3f));
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  CHECK(nearEmpty.percent(0) == 3);
+  CHECK(nearEmpty.sample(1, 3300, 4.3f)); CHECK(nearEmpty.percent(1) == 14);
+  CHECK(nearEmpty.sample(1, 2900, 4.3f)); CHECK(nearEmpty.percent(1) == 3);
+  CHECK(nearEmpty.sample(1, 2850, 4.3f)); CHECK(nearEmpty.percent(1) == 2);
+#else
+  CHECK(nearEmpty.percent(0) == 0);
+  CHECK(nearEmpty.sample(1, 3300, 4.3f)); CHECK(nearEmpty.percent(1) == 0);
+#endif
+  CHECK(nearEmpty.sample(2, 2500, 4.3f)); CHECK(nearEmpty.percent(2) == 0);
+  CHECK(nearEmpty.sample(3, 4200, 4.3f)); CHECK(nearEmpty.percent(3) == 100);
+  CHECK(!nearEmpty.sample(4, 5000, 4.3f)); CHECK(nearEmpty.percent(4) == 255);
+  uint8_t previous = 0;
+  for (int mv = 2500; mv <= 4500; mv += 5) {
+    const uint8_t pct = voltagePercent(static_cast<float>(mv));
+    CHECK(pct >= previous); CHECK(pct <= 100); previous = pct;
+  }
   Estimate e(2000);
   CHECK(e.percent(0) == 255); CHECK(!e.markFull(0));
   CHECK(e.sample(0, 4200, 100)); CHECK(e.markFull(0));
@@ -22,7 +42,12 @@ void mathTests() {
   CHECK(e.percent(10800000) == 95); NEAR(e.chargedMah, 100, 0.06f);
   // Missing time invalidates the reference rather than silently integrating it.
   e.sample(10810000, 3800, 100); CHECK(e.method(10810000) == Method::Voltage);
-  CHECK(e.percent(10810000) == 60); CHECK(e.percent(10816000) == 255);
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  CHECK(e.percent(10810000) == 72);
+#else
+  CHECK(e.percent(10810000) == 60);
+#endif
+  CHECK(e.percent(10816000) == 255);
   e.invalidate(); CHECK(e.percent(10810000) == 255);
   CHECK(!e.sample(10820000, NAN, 100)); CHECK(!e.sample(10821000, 3800, INFINITY));
   CHECK(!e.sample(10822000, 5000, 100));

@@ -102,11 +102,58 @@ ESP32 dari USB dan carrier bersamaan tanpa pemeriksaan backfeed.
   Ketika solar aktif, yang dibaca adalah arus bersih baterai, bukan arus panel.
 - Trapezoid arus terhadap waktu menghasilkan mAh terpakai dan mAh masuk.
   Pergantian tanda dipisahkan agar jumlah charge/discharge tidak saling hilang.
-- Saat kapasitas belum diukur atau titik penuh belum dikonfirmasi, persen memakai
+- Saat kapasitas belum dikonfigurasi atau titik penuh belum dikonfirmasi, persen memakai
   kurva tegangan awal `VOLTAGE_ESTIMATE`. Ini bukan hasil fuel gauge dan dapat
   meleset saat mengisi, saat LoRa memancar, atau akibat suhu/jenis sel.
 - `COULOMB_SESSION` baru aktif setelah kapasitas dikonfigurasi dan perintah lokal
   `BAT FULL` diterima. Tidak ada deteksi penuh otomatis dari tegangan saja.
+
+Untuk prototipe pendaki dan relay, `REAL_BATTERY_NCR18650B_REFERENCE=1` memilih acuan
+[datasheet Panasonic NCR18650B versi 13.11 R1](https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/Panasonic-NCR18650B-datasheet.pdf),
+grafik **Discharge Characteristics (by rate of discharge)**, 25 C, garis 0,2C.
+Ini menggantikan pemetaan tampilan 2,97 V = 20% yang tidak berasal dari grafik.
+
+Sumbu mendatar grafik adalah muatan yang sudah dikeluarkan. Titik perkiraan
+diubah menjadi sisa persen memakai `100 x (1 - Q / Q_akhir_grafik)`, dengan
+ujung grafik sekitar 3.400 mAh. Tegangan titik dibulatkan ke 10 mV dan nilai
+antar titik diinterpolasi linear. Angka 3.400 mAh ini hanya normalisasi gambar,
+bukan hasil ukur baterai pengguna; kapasitas counter kedua perangkat memakai
+3.350 mAh nominal label. Titik penuh 4,20 V dan titik kosong referensi 2,50 V.
+
+| Tegangan referensi | Perkiraan sisa |
+| --- | --- |
+| 2,50 V | 0% |
+| 2,67 V | 1% |
+| 2,83 V | 2% |
+| 2,94 V | 3% |
+| 3,02 V | 4% |
+| 3,08 V | 5% |
+| 3,24 V | 10% |
+| 3,38 V | 20% |
+| 3,47 V | 30% |
+| 3,53 V | 40% |
+| 3,60 V | 50% |
+| 3,69 V | 60% |
+| 3,78 V | 70% |
+| 3,87 V | 80% |
+| 3,99 V | 90% |
+| 4,04 V | 95% |
+| 4,20 V | 100% |
+
+Pada **2,97 V hasil interpolasi sekitar 3%**, OLED menampilkan
+`Bat ~3% RENDAH`, dan paket baterai mengirim angka 3. Startup Serial mencetak
+`BAT_CURVE_REFERENCE: NCR18650B 25C/0.2C graph estimate` untuk mengenali profil.
+Relay memakai kurva yang sama dan mengirim persen/volt/status ke terminal base
+setiap 30 detik melalui `RelayStatus` -> `CSV_RELAY_BATTERY` dan `RELAY R101`.
+Pembacaan gagal tetap UNKNOWN pada keduanya. `COULOMB_SESSION` tetap mengikuti
+counter muatan setelah konfirmasi penuh, bukan otomatis aktif karena kapasitas
+sudah diisi.
+
+Ini pembacaan perkiraan grafik beban konstan, bukan data uji mentah, kurva
+tegangan tanpa beban (OCV), kalibrasi Hippo, atau batas aman pengosongan Hippo.
+Arus beban sebenarnya, suhu, usia sel, dan pengisian dapat menggeser hasilnya.
+Peringatan rendah tetap mengikuti tegangan <=3,30 V atau persen <=5. Firmware
+tidak memutus beban otomatis; memetakan persen tidak memperbaiki catu yang drop.
 
 Sampling/averaging tidak menjamin semua lonjakan arus tercatat tepat. Kalibrasi
 dan uji durasi nyata tetap diperlukan sebelum mengklaim ketelitian tertentu.
@@ -125,8 +172,14 @@ Ubah flag di environment INA219 masing-masing pada `platformio.ini`:
 | `REAL_INA219_CHARGE_EFFICIENCY` | `1.0f` | Asumsi awal efisiensi muatan, perlu kalibrasi |
 
 Jangan menggunakan angka kapasitas pada label baterai sebagai hasil ukur.
-Sesudah kapasitas nyata diketahui, **ganti** nilai flag `CAPACITY_MAH=0.0f` yang
-sudah ada, jangan menambah definisi kedua. Tambahkan flag lain bila dibutuhkan.
+Untuk prototipe pendaki dan relay, pengguna mengonfirmasi baterai keduanya
+memiliki kapasitas nominal yang sama: **3.350 mAh dari label** sebagai acuan
+sementara. `pendaki_real_ina219` dan `relay_real_ina219` memakai
+`REAL_INA219_CAPACITY_MAH=3350.0f`. Kapasitas ini belum diverifikasi, sehingga
+persen counter tetap perkiraan. Mengubah kapasitas tidak
+otomatis menjalankan `BAT FULL` atau mengubah hasil estimasi tegangan 2,97 V.
+Sesudah kapasitas nyata diketahui, **ganti** flag kapasitas yang sudah ada,
+jangan menambah definisi kedua. Tambahkan flag lain bila dibutuhkan.
 Bandingkan tegangan terhadap multimeter dan arus terhadap pengukuran seri/beban
 terkontrol. Arah baterai tetap VIN+ seperti diagram; jangan memakai flag sign
 untuk menutupi kabel daya yang salah. Uji kondisi mengisi dan memakai baterai.
@@ -146,6 +199,7 @@ build_src_filter = -<*> +<pendaki_real_ina219.cpp>
 build_flags =
     ${env:pendaki_real.build_flags}
     -D REAL_INA219_CAPACITY_MAH=2000.0f
+    -D REAL_BATTERY_NCR18650B_REFERENCE=1
     -D REAL_INA219_SHUNT_OHMS=0.1000f
     -D REAL_INA219_CURRENT_OFFSET_MA=0.0f
 
@@ -155,6 +209,7 @@ build_src_filter = -<*> +<relay_real_ina219.cpp>
 build_flags =
     ${env:relay_real.build_flags}
     -D REAL_INA219_CAPACITY_MAH=2000.0f
+    -D REAL_BATTERY_NCR18650B_REFERENCE=1
     -D REAL_INA219_SHUNT_OHMS=0.1000f
     -D REAL_INA219_CURRENT_OFFSET_MA=0.0f
 ```
@@ -195,8 +250,10 @@ yang bersangkutan, kemudian periksa nilai startup `shunt=... capacity=...`.
    arus. Offset tidak wajib diubah tanpa pengujian yang benar.
 6. Ukur kapasitas sel menggunakan pengujian kapasitas dengan cutoff sesuai
    baterai. Masukkan hasilnya pada `REAL_INA219_CAPACITY_MAH` masing-masing.
-   Jika belum diukur, tetap 0: tegangan/arus/total mAh dapat dibaca, tetapi persen
-   belum memakai coulomb counting. Kapasitas yang terpakai dari penuh hingga
+   Prototipe pendaki dan relay memakai acuan nominal label 3.350 mAh seperti di atas;
+   jika kapasitas belum diketahui, gunakan 0. Tegangan/arus/total mAh tetap dapat
+   dibaca. Counter persen membutuhkan kapasitas >0 dan konfirmasi `BAT FULL`.
+   Kapasitas yang terpakai dari penuh hingga
    perangkat berhenti juga bergantung cutoff dan karakteristik beban.
 7. Setelah build/flash parameter final, isi hingga charger benar-benar selesai,
    lalu jalankan perintah serial di bawah. Buka akses serial tanpa memasok 5 V

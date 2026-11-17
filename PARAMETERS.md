@@ -12,14 +12,14 @@ Untuk beda mode `_optimized` vs `_real`, lihat [`MODE_OPTIMIZED_VS_REAL.md`](MOD
 
 ## Jawaban langsung: `LORA_MIN_SEND_GAP_MS` vs NLOS/vegetasi
 
-**Pertanyaan:** Kalau `LORA_MIN_SEND_GAP_MS` diubah-ubah, apakah itu mempengaruhi RSSI saat sinyal tertabrak vegetasi/terrain? Apakah nilai optimal (300 ms) ini perlu diubah untuk pengujian NLOS?
+**Pertanyaan:** Kalau `LORA_MIN_SEND_GAP_MS` diubah-ubah, apakah itu mempengaruhi RSSI saat sinyal tertabrak vegetasi/terrain? Apakah nilai optimal (600 ms) ini perlu diubah untuk pengujian NLOS?
 
 **Jawaban singkat: Tidak perlu diubah.** `LORA_MIN_SEND_GAP_MS` dan RSSI akibat obstruksi fisik (vegetasi/terrain) adalah **dua hal yang sama sekali berbeda**:
 
 - **`LORA_MIN_SEND_GAP_MS`** mengatur jeda software di sisi pendaki **sebelum mengirim paket berikutnya**, supaya modul E220 sempat menaruh byte RSSI yang benar di buffer UART penerima sebelum paket berikutnya menyusul. Ini soal **timing baca lokal** (firmware ESP32 base membaca UART terlalu cepat/lambat relatif terhadap kapan modul benar-benar menaruh byte RSSI-nya) — murni interaksi software-hardware di dalam satu board, tidak melibatkan jarak, terrain, atau vegetasi sama sekali.
 - **RSSI akibat vegetasi/terrain** adalah efek fisik nyata di udara: sinyal radio diserap air di daun (vegetasi basah menyerap sinyal 900MHz cukup signifikan), dibelokkan/dipantulkan terrain (multipath fading), atau terhalang garis pandang langsung (diffraction loss). Ini terjadi **sebelum** sinyal sampai ke antena penerima — sudah "given" secara fisika, tidak bisa diubah lewat parameter software apa pun di firmware.
 
-Jadi kalau `LORA_MIN_SEND_GAP_MS` terlalu kecil, gejalanya adalah **byte RSSI yang salah/corrupt** (seperti kasus -207 dBm yang tidak mungkin secara fisik, di `TROUBLESHOOTING.md` poin 9) — bukan RSSI asli yang jadi lebih besar/kecil. Nilai 300 ms sudah diverifikasi memberi 100% pembacaan RSSI yang valid (bukan sampah) di konfigurasi radio saat ini (kanal 70, air data rate 2.4 kbps, ukuran `DataPacket` yang sekarang). Selama tiga hal itu tidak berubah, jeda 300 ms tetap cukup **di kondisi apa pun** — LOS maupun NLOS — karena airtime tiap paket (waktu modul benar-benar mengirim di udara) ditentukan oleh air data rate dan ukuran paket, bukan oleh jarak atau ada-tidaknya obstruksi antara pengirim dan penerima.
+Jadi kalau `LORA_MIN_SEND_GAP_MS` terlalu kecil, gejalanya adalah **byte RSSI yang salah/corrupt** (seperti kasus -207 dBm yang tidak mungkin secara fisik, di `TROUBLESHOOTING.md` poin 9) — bukan RSSI asli yang jadi lebih besar/kecil. Nilai 600 ms sudah diverifikasi (sapuan 25 Sep 2026) memberi 100% pembacaan RSSI yang valid (bukan sampah) di konfigurasi radio saat ini (kanal 70, air data rate 2.4 kbps, ukuran `DataPacket` yang sekarang). Selama tiga hal itu tidak berubah, jeda ini tetap cukup **di kondisi apa pun** — LOS maupun NLOS — karena airtime tiap paket (waktu modul benar-benar mengirim di udara) ditentukan oleh air data rate dan ukuran paket, bukan oleh jarak atau ada-tidaknya obstruksi antara pengirim dan penerima.
 
 **Kapan `LORA_MIN_SEND_GAP_MS` justru PERLU diuji ulang:**
 - Kalau `AIR_DATA_RATE_010_24` diganti ke nilai lain (mis. diturunkan ke 1.2 atau 0.3 kbps untuk coba menambah jangkauan di NLOS berat) — air data rate lebih rendah = airtime per paket lebih panjang = jeda minimal mungkin perlu dinaikkan juga.
@@ -50,7 +50,7 @@ Karena kedua parameter radio yang paling berpengaruh ke NLOS ini **sudah di titi
 
 | Parameter | Nilai sekarang | Fungsi |
 |---|---|---|
-| `LORA_MIN_SEND_GAP_MS` | 300 ms | Jeda kirim minimal di pendaki, supaya RSSI terbaca valid. **Tidak terkait NLOS** — lihat penjelasan di atas. |
+| `LORA_MIN_SEND_GAP_MS` | 600 ms | Jeda kirim minimal di pendaki, supaya RSSI terbaca valid (ambang ~500 ms). **Tidak terkait NLOS** — lihat penjelasan di atas. |
 | `LORA_RECEIVE_SETTLE_MS` | 100 ms | Batas tunggu sisa byte satu paket di penerima. Perlu diuji ulang kalau air data rate/ukuran paket berubah. |
 
 ### 3. Timing mode `real` (ACK+RTT, pemakaian lapangan)
@@ -76,7 +76,7 @@ Dua varian relay memakai parameter berbeda:
 | `RELAY_FORWARD_DELAY_MS` | 600 ms | `relay_real` | Jeda dasar dengar ACK base sebelum forward. |
 | `RELAY_ACK_FORWARD_DELAY_MS` | 30 ms | `relay_real` | Jeda sebelum relay teruskan ACK ke pendaki. |
 | `RELAY_CACHE_TTL_MS` / `RELAY_CACHE_SIZE` | 30000 ms / 8 | `relay_optimized` | Cache dedup. |
-| `LORA_MIN_SEND_GAP_MS` | 300 ms | `relay_optimized` | Jeda sebelum meneruskan (nilai yang sama dengan pendaki_optimized; tanpa menunggu ACK). |
+| `LORA_MIN_SEND_GAP_MS` | 600 ms | `relay_optimized` | Jeda sebelum meneruskan (nilai yang sama dengan pendaki_optimized; tanpa menunggu ACK). |
 | `RELAY_FORWARD_JITTER_MS` | 0–400 ms | `relay_real` | Tambahan acak supaya dua relay tidak memancar bersamaan. |
 | `RELAY_ACK_JITTER_MS` | 0–150 ms | `relay_real` | Acak untuk ulangan ACK "kesempatan kedua". |
 | `RELAY_REAL_CACHE_TTL_MS` / `RELAY_REAL_CACHE_SIZE` | 15000 ms / 32 | `relay_real` | Cache dedup; perlu ≥ (jumlah pendaki) × (TTL / interval kirim). |
@@ -99,4 +99,4 @@ Urutan dari yang paling berdampak ke paling kecil, khusus untuk tujuan **meningk
 4. **`GPS_MAX_FIX_AGE_MS`** — naikkan kalau GPS sering kehilangan fix sesaat di bawah kanopi lebat, supaya tracker tetap kirim posisi terakhir yang diketahui alih-alih kosong.
 5. **`LORA_SEND_INTERVAL_MS`** (mode real) — turunkan kalau update posisi di peta terasa terlalu jarang untuk kebutuhan monitoring; naikkan kalau baterai jadi prioritas.
 
-Parameter yang **sudah di titik optimal/maksimal dan tidak direkomendasikan diubah lagi** tanpa alasan kuat: `LORA_MIN_SEND_GAP_MS` (300 ms, sudah diverifikasi lewat sweep), TX power (sudah maksimum 22 dBm).
+Parameter yang **sudah di titik optimal/maksimal dan tidak direkomendasikan diubah lagi** tanpa alasan kuat: `LORA_MIN_SEND_GAP_MS` (600 ms, sudah diverifikasi lewat sweep), TX power (sudah maksimum 22 dBm).

@@ -111,6 +111,27 @@ Ini masalah paling lama prosesnya, dengan beberapa jalan buntu sebelum ketemu ak
 
 **Hasil:** Sekarang cuma ada dua tier per role: `_optimized` (default, fire-and-forget, dipakai sekarang) dan `_real` (ACK+RTT, belum di-flash, menunggu hasil uji NLOS/terrain).
 
+## 12. RSSI -207 dBm kembali muncul: ambang gap bergeser dari 260 ke ~500 ms
+
+**Gejala (25 Sep 2026):** Dengan gap 300 ms (nilai hasil sapuan poin 9), 99% paket berRSSI -207 dBm dan sekitar setengah paket hilang. -207 = byte mentah 49 (0x31), yaitu byte pertama paket berikutnya yang salah terbaca sebagai byte RSSI.
+
+**Petunjuk:** selang antar-paket di base sebelumnya sekitar 880 ms (gap 300 + airtime ~580 ms), sekarang gap + ~20 ms. Artinya pendaki tidak lagi menunggu modul selesai memancar, jadi jeda yang dulu cukup kini harus menutup airtime sendiri. Penyebab pastinya tidak dibuktikan (dugaan: sambungan AUX pendaki berubah setelah kabel GPS/LoRa diutak-atik). Daya pancar (10 dBm) tidak berpengaruh.
+
+**Sapuan ulang** (kanal 70, 2.4 kbps, jarak dekat, ~65-95 paket per nilai):
+
+| Gap (ms) | RSSI valid |
+|---|---|
+| 300 | 0% |
+| 350 | 49% |
+| 400 | 66% |
+| 450 | 96% |
+| 500 | 100% (hilang ~1%) |
+| 550 | 100% |
+| 600 | 100% |
+| 700 | 100% (hilang 0%) |
+
+**Keputusan:** `LORA_MIN_SEND_GAP_MS` = **600 ms** (100 ms di atas ambang). Kalau gejala muncul lagi, ukur ulang dengan cara yang sama dan periksa dulu kabel AUX pendaki.
+
 ---
 
 ## Parameter Optimal (Hasil Pengujian Nyata)

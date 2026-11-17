@@ -21,6 +21,30 @@ tidak mengharuskan perubahan frontend/backend dashboard.
 Varian `relay_real_ina219` menghasilkan status sendiri setelah sensor dipasang.
 Contoh status pada tes berasal dari periferal/data tiruan; belum pengujian fisik.
 
+## Konfigurasi prototipe INA219 saat ini
+
+`[env:relay_real_ina219]` pada `platformio.ini` memakai kapasitas nominal
+**3.350 mAh**, sama dengan pendaki sesuai konfirmasi pengguna, serta
+`REAL_BATTERY_NCR18650B_REFERENCE=1`. Kapasitas berasal dari label, bukan hasil
+uji. Persen awal memakai perkiraan grafik Panasonic NCR18650B 25 C/0,2C:
+2,97 V sekitar 3%, 3,38 V 20%, 3,60 V 50%, dan 4,20 V 100%.
+Kurva ini masih acuan sel pembanding, belum kalibrasi Hippo.
+
+INA219 relay tetap pada SDA GPIO21, SCL GPIO22, alamat `0x40`; tegangan diukur
+di sisi baterai sebelum boost. Relay mengirim status setiap 30 detik ke
+`base_real`, terlihat di terminal sebagai `CSV_RELAY_BATTERY` dan `RELAY R101`.
+`RELAY_ID` harus unik. Bila sensor gagal, nilai menjadi unknown (`-`).
+`BAT FULL` hanya dikirim di terminal relay setelah charger benar-benar selesai;
+sebelumnya metode tetap `VOLTAGE_ESTIMATE` tanpa memerlukan perintah tersebut.
+
+```powershell
+pio run -e relay_real_ina219 -j 2
+pio run -e relay_real_ina219 -t upload --upload-port COMx
+pio device monitor --port COMx --baud 115200
+```
+
+Ganti `COMx` dengan port relay. Jangan mengunggah firmware relay ke ESP32 pendaki.
+
 ## Pilihan hardware
 
 1. Pembagi tegangan ke ADC ESP32: murah dan sederhana, tetapi persen hanya estimasi

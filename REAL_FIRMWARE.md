@@ -88,12 +88,14 @@ Logger lokal menerima 18/20 kolom, mempertahankan potongan baris saat timeout,
 mengabaikan baris rusak dan mencoba menyambung ulang USB. Jangan jalankan logger
 dan ingest dashboard pada port COM yang sama secara bersamaan.
 
-## Fitur yang menunggu hardware
+## Tombol SOS dan pembacaan baterai
 
-Pengguna mengonfirmasi satu tombol SOS per portable, **belum terpasang**.
-Default `REAL_SOS_BUTTON_PIN=-1`: tidak ada GPIO yang dipilih sembarangan.
-Setelah wiring dipastikan, override di build_flags tracker dan gunakan input
-active-low ke GND. GPIO input-only memerlukan pull-up eksternal.
+Pengguna mengonfirmasi tombol SOS portable pada **D27/GPIO27 menuju GND**.
+`pendaki_real` menetapkan `REAL_SOS_BUTTON_PIN=27` pada build_flags;
+`pendaki_real_ina219` mewarisinya. GPIO27 menggunakan `INPUT_PULLUP`, aktif LOW.
+Tekan sekitar 1 detik untuk SOS dan 5 detik untuk membatalkan SOS yang aktif.
+Pengaturan ini sudah dikonfigurasi di source; operasi tombol fisik belum diuji.
+Fallback di `real_config.h` tetap `-1` untuk build tanpa override eksplisit.
 
 `REAL_BATTERY_ADC_PIN=-1`: baterai belum dibaca, bukan dianggap 0%.
 Pembacaan ADC opsional memerlukan pin ADC1 bebas, rasio pembagi tegangan dan

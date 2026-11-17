@@ -20,6 +20,15 @@ int main() {
   CHECK(p.gpsFlags & LocationValid); CHECK(valid(p));
   char text[512]; CHECK(formatCsvData(text, sizeof(text), p, "H01", "LANGSUNG", 4, -90, 0, 0) > 0);
   CHECK(strstr(text, "CSV_DATA")); CHECK(strstr(text, ",-6.9000000,107.6000000,"));
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  // Exercise the real sensor conversion, portable snapshot and base CSV together.
+  Wire.busMv = 2968; Wire.shuntRaw = 200;
+  updateBattery(200); updateBattery(270);
+  CHECK(batteryPct == 3);
+  p = snapshot(Type::Gps, 270); CHECK(p.batteryPct == 3); CHECK(valid(p));
+  CHECK(formatCsvData(text, sizeof(text), p, "H01", "LANGSUNG", 271, -90, 0, 0) > 0);
+  CHECK(strstr(text, ",3,0\n"));
+#endif
   const uint32_t oldSequence = sequence;
   Wire.present = false; updateBattery(1000); CHECK(batteryPct == UNKNOWN_BATTERY);
   p = snapshot(Type::Gps, 1000); CHECK(valid(p)); CHECK(p.batteryPct == UNKNOWN_BATTERY);
@@ -41,15 +50,34 @@ int main() {
   CHECK(relayBatteryData(*next).millivolts == 3810);
   char text[256]; CHECK(formatRelayBattery(text, sizeof(text), *next, "LANGSUNG", 2100, -90) > 0);
   CHECK(strstr(text, "CSV_RELAY_BATTERY,101,1,1,")); CHECK(!strstr(text, "CSV_DATA"));
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  CHECK(next->batteryPct == 73);
+  CHECK(strstr(text, ",73,3.810,OK,"));
+#endif
   Packet sos = makePacket(Type::Sos, 1, 1); sos.eventId = 1; sos.attempt = 1; sos.sos = 1; seal(sos);
   handle(sos, -91, 2000); CHECK(outgoing.peek(3000)->type == Type::Sos);
   outgoing.sent(); CHECK(outgoing.peek(3000)->type == Type::RelayStatus);
   const uint32_t before = dropped; handle(*next, -90, 2100); CHECK(dropped == before + 1);
-  outgoing.sent(); Wire.present = false; batteryMonitor.poll(3000);
+  outgoing.sent();
+  // A fresh low-voltage sample must reach the relay packet and both base formats.
+  Wire.busMv = 2968; Wire.shuntRaw = 200;
+  batteryMonitor.poll(31900); batteryMonitor.poll(31970);
   reportOwnBattery(32000); next = outgoing.peek(32000); CHECK(next != nullptr); CHECK(valid(*next));
+  CHECK(next->sequence == 2); CHECK(relayBatteryData(*next).millivolts == 2970);
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  CHECK(next->batteryPct == 3);
+  formatRelayBattery(text, sizeof(text), *next, "LANGSUNG", 32010, -90);
+  CHECK(strstr(text, ",3,2.970,OK,"));
+  CHECK(formatRelayBatteryHuman(text, sizeof(text), *next, "LANGSUNG", -90) > 0);
+  CHECK(strstr(text, "RELAY R101 | Baterai 3% | Tegangan 2.970 V"));
+#else
+  CHECK(next->batteryPct == 0);
+#endif
+  outgoing.sent(); Wire.present = false; batteryMonitor.poll(33000);
+  reportOwnBattery(62000); next = outgoing.peek(62000); CHECK(next != nullptr); CHECK(valid(*next));
   CHECK(next->batteryPct == UNKNOWN_BATTERY); CHECK(relayBatteryData(*next).millivolts == 0);
   CHECK(relayBatteryData(*next).state == GaugeState::IoError);
-  formatRelayBattery(text, sizeof(text), *next, "LANGSUNG", 32010, -90);
+  formatRelayBattery(text, sizeof(text), *next, "LANGSUNG", 62010, -90);
   CHECK(strstr(text, ",-,-,IO_ERROR,-,"));
   printf("PASS %d assertions; actual INA219 relay status + base format + SOS priority\n", assertions);
 #endif

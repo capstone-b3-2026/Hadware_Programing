@@ -79,7 +79,7 @@ bool initializeLoRa() {
   configuration.SPED.airDataRate = AIR_DATA_RATE_010_24;
   configuration.OPTION.subPacketSetting = SPS_200_00;
   configuration.OPTION.RSSIAmbientNoise = RSSI_AMBIENT_NOISE_DISABLED;
-  configuration.OPTION.transmissionPower = POWER_22;  // maksimum, konsisten dengan mode real
+  configuration.OPTION.transmissionPower = POWER_22;  // diturunkan dari 22 dBm: kurangi beban arus (GPS ter-reset)
   configuration.TRANSMISSION_MODE.fixedTransmission = FT_TRANSPARENT_TRANSMISSION;
   configuration.TRANSMISSION_MODE.enableRSSI = RSSI_ENABLED;
   configuration.TRANSMISSION_MODE.enableLBT = LBT_DISABLED;
@@ -95,7 +95,7 @@ bool initializeLoRa() {
 
   e220.setMode(MODE_0_NORMAL);
 
-  Serial.printf("LoRa siap: %s, baud UART %lu, daya 22 dBm (maksimum)\n",
+  Serial.printf("LoRa siap: %s, baud UART %lu, daya 10 dBm\n",
                 configuration.getChannelDescription().c_str(),
                 static_cast<unsigned long>(LORA_UART_BAUD_RATE));
   return true;

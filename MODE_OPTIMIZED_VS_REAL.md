@@ -14,9 +14,9 @@ Project ini punya dua tier firmware untuk role **pendaki**, **base**, dan **rela
 | Tujuan | Menguji kekuatan/throughput mentah LoRa | Pemakaian lapangan sungguhan (mendaki beneran) |
 | ACK dari base | Tidak ada (fire-and-forget) | Ada — pendaki menunggu ACK tiap kirim |
 | RTT | Tidak diukur | Diukur & dilaporkan balik ke base (`CSV_TIMING`, saat ini belum masuk CSV/peta — lihat catatan di bawah) |
-| Jadwal kirim | Sekencang mungkin, jeda minimal `LORA_MIN_SEND_GAP_MS` (300 ms) | Berkala tiap `LORA_SEND_INTERVAL_MS` (default 5000 ms) — jauh lebih hemat baterai |
+| Jadwal kirim | Sekencang mungkin, jeda minimal `LORA_MIN_SEND_GAP_MS` (600 ms) | Berkala tiap `LORA_SEND_INTERVAL_MS` (default 5000 ms) — jauh lebih hemat baterai |
 | Daya pancar | `POWER_22` (22 dBm, maksimum modul) | `POWER_22` (22 dBm, maksimum modul) — sama, supaya jangkauan tetap maksimal di NLOS |
-| Relay yang dipakai | `relay_optimized`: forward tanpa menunggu ACK (jeda `LORA_MIN_SEND_GAP_MS`, 300 ms), karena tier ini tidak punya ACK | `relay_real`: tunggu ACK base, forward berjitter kalau tidak terdengar |
+| Relay yang dipakai | `relay_optimized`: forward tanpa menunggu ACK (jeda `LORA_MIN_SEND_GAP_MS`, 600 ms), karena tier ini tidak punya ACK | `relay_real`: tunggu ACK base, forward berjitter kalau tidak terdengar |
 | Pembacaan paket di penerima | Ukuran tetap (cuma pernah terima 1 jenis paket) | Ukuran dibaca dari field `totalSize` di header (bisa terima Data/Ack/Timing yang beda ukuran) |
 | Konsumsi baterai pendaki | Lebih boros (kirim terus-menerus) | Lebih hemat (kirim tiap 5 detik) |
 | Deteksi packet loss | Lompatan nomor urut (`missing_since_previous`/`total_missing`) | Sama, ditambah info RTT per paket yang berhasil |
@@ -37,7 +37,7 @@ Semua ini hanya ada di `pendaki_real`, `base_real`, dan `relay_real`; `pendaki_o
 
 | Environment | Perilaku | Pasangan |
 |---|---|---|
-| `relay_optimized` | Tiap paket data baru langsung diteruskan setelah `LORA_MIN_SEND_GAP_MS` (300 ms, sama dengan pendaki_optimized), tanpa menunggu ACK. Serial cuma satu baris per paket. | `pendaki_optimized` + `base_optimized` |
+| `relay_optimized` | Tiap paket data baru langsung diteruskan setelah `LORA_MIN_SEND_GAP_MS` (600 ms, sama dengan pendaki_optimized), tanpa menunggu ACK. Serial cuma satu baris per paket. | `pendaki_optimized` + `base_optimized` |
 | `relay_real` | Logika untuk pegunungan (tabel di bawah). | `pendaki_real` + `base_real` |
 
 Dengan `relay_optimized`, kalau base juga menjangkau hiker langsung, base menerima dua salinan tiap paket. `base_optimized` membuang salinan kedua lewat nomor urut, jadi CSV tidak dobel, tapi kolom rute hanya menunjukkan salinan yang datang lebih dulu.

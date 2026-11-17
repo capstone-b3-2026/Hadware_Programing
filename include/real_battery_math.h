@@ -4,6 +4,13 @@
 #include <math.h>
 #include <stdint.h>
 
+// Opt-in reference-cell curve; other firmware retains the generic starting curve.
+#ifndef REAL_BATTERY_NCR18650B_REFERENCE
+#define REAL_BATTERY_NCR18650B_REFERENCE 0
+#endif
+static_assert(REAL_BATTERY_NCR18650B_REFERENCE == 0 ||
+              REAL_BATTERY_NCR18650B_REFERENCE == 1, "Invalid battery estimate profile");
+
 namespace RealBattery {
 enum class Method : uint8_t { Unknown, Voltage, Coulomb };
 inline const char *methodName(Method m) {
@@ -13,8 +20,19 @@ inline const char *methodName(Method m) {
 inline float clamp(float x, float lo, float hi) { return x < lo ? lo : x > hi ? hi : x; }
 inline uint8_t voltagePercent(float mv) {
   // Starting curve only. Load, chemistry, temperature and charging alter it.
+#if REAL_BATTERY_NCR18650B_REFERENCE
+  // Panasonic NCR18650B, datasheet v13.11 R1: 25C, 0.2C discharge curve.
+  // Source: https://e2e.ti.com/cfs-file/__key/communityserver-discussions-components-files/196/Panasonic-NCR18650B-datasheet.pdf
+  // Approximate graph readout: SOC=100*(1-Q/Qend), Qend about 3400mAh.
+  // Knots rounded to 10mV; empty/full anchors 2.50/4.20V. Not raw lab data,
+  // an OCV curve, a calibrated Hippo cell curve, or a hardware cutoff setting.
+  const float voltage[] = {2500, 2670, 2830, 2940, 3020, 3080, 3240, 3380, 3470,
+                           3530, 3600, 3690, 3780, 3870, 3990, 4040, 4200};
+  const float percent[] = {0, 1, 2, 3, 4, 5, 10, 20, 30, 40, 50, 60, 70, 80, 90, 95, 100};
+#else
   const float voltage[] = {3300, 3500, 3600, 3700, 3800, 3900, 4000, 4100, 4200};
   const float percent[] = {0, 10, 20, 40, 60, 75, 85, 95, 100};
+#endif
   if (mv <= voltage[0]) return 0;
   for (unsigned i = 1; i < sizeof(voltage) / sizeof(voltage[0]); ++i)
     if (mv < voltage[i]) return static_cast<uint8_t>(lroundf(percent[i - 1] +
