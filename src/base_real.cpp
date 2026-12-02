@@ -2,6 +2,7 @@
 #include <esp_system.h>
 #include "real_radio.h"
 #include "real_serial.h"
+#include "real_test_route.h"
 using namespace RealProtocol;
 using namespace RealFirmware;
 namespace {
@@ -10,6 +11,7 @@ TxQueue outgoing;
 BaseNode nodes[MAX_NODE_ID + 1]{};
 RelayStatusCache relayBatteryCache;
 uint32_t nextInit = 0, nextStats = 0, lateGps = 0, retiredBoot = 0, sosDuplicates = 0;
+uint32_t rejectedRoute = 0;
 
 void emit(const BaseNode &n, uint32_t now, uint32_t gap) {
   Packet p = n.latest;
@@ -33,6 +35,15 @@ void emit(const BaseNode &n, uint32_t now, uint32_t gap) {
   Serial.println();
 }
 void handle(const Packet &p, int16_t rssi, uint32_t now) {
+  // Reject BEFORE latest-wins, SOS state, PDR counters, CSV output or ACK.
+  // A direct copy must not consume the sequence/event before the relay copy.
+  if (!RealTestRoute::acceptsAtBase(p)) {
+    ++rejectedRoute;
+    Serial.printf("CSV_ROUTE_REJECT,BASE,%u,%lu,%lu,%u\n", p.nodeId,
+        static_cast<unsigned long>(p.bootId), static_cast<unsigned long>(p.sequence),
+        RealTestRoute::REQUIRED_RELAY);
+    return;
+  }
   if (p.type == Type::RelayStatus) {
     if (!relayBatteryCache.accept(p)) return;
     Packet status = p; ageRelayStatus(status, 0);
@@ -66,6 +77,9 @@ void handle(const Packet &p, int16_t rssi, uint32_t now) {
 void setup() {
   Serial.begin(115200); randomSeed(esp_random());
   Serial.println("REAL_V2 BASE: GPS latest-only, automatic SOS receipt ACK, no CFG, no GPS RTT");
+  if (RealTestRoute::REQUIRED_RELAY)
+    Serial.printf("TEST_ROUTE_REQUIRED,R%u; direct GPS/SOS rejected before acceptance\n",
+                  RealTestRoute::REQUIRED_RELAY);
 }
 void loop() {
   const uint32_t now = millis();
@@ -82,6 +96,8 @@ void loop() {
     nextStats = now + 30000; radioStats(radio, outgoing.overflows);
     Serial.printf("CSV_BASE_STATS,%lu,%lu,%lu\n", static_cast<unsigned long>(lateGps),
                   static_cast<unsigned long>(retiredBoot), static_cast<unsigned long>(sosDuplicates));
+    if (RealTestRoute::REQUIRED_RELAY)
+      Serial.printf("CSV_ROUTE_REJECT_STATS,BASE,%lu\n", static_cast<unsigned long>(rejectedRoute));
     Serial.printf("CSV_RELAY_BATTERY_STATS,BASE,%lu,%lu\n",
         static_cast<unsigned long>(relayBatteryCache.dropped), static_cast<unsigned long>(relayBatteryCache.full));
   }

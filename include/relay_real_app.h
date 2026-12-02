@@ -27,6 +27,43 @@ void reportOwnBattery(uint32_t now) {
 }
 #endif
 
+#ifdef RELAY_POWER_TEST_MODE
+void writeTestTrace(const char *line, int count, size_t capacity) {
+  if (count <= 0 || static_cast<size_t>(count) >= capacity ||
+      Serial.availableForWrite() < count ||
+      Serial.write(reinterpret_cast<const uint8_t *>(line), static_cast<size_t>(count)) !=
+          static_cast<size_t>(count))
+    ++batteryMonitor.power.traceLost;
+}
+
+void traceTestPacket(const char *stage, const Packet &p, int16_t rssi,
+                     uint32_t now, uint32_t queuedMs) {
+  if (RelayPowerTest::MODE != RelayPowerTest::Forward) return;
+  char line[152];
+  const int n = snprintf(line, sizeof(line),
+      "CSV_RELAY_POWER_PACKET,%s,%lu,%u,%u,%u,%lu,%lu,%lu,%lu,%d,%lu\n",
+      stage, static_cast<unsigned long>(now), RELAY_ID, static_cast<unsigned>(p.type), p.nodeId,
+      static_cast<unsigned long>(p.bootId), static_cast<unsigned long>(p.sequence),
+      static_cast<unsigned long>(p.eventId), static_cast<unsigned long>(p.attempt),
+      rssi, static_cast<unsigned long>(queuedMs));
+  writeTestTrace(line, n, sizeof(line));
+}
+
+void observeTestAux(uint32_t now) {
+  auto &m = batteryMonitor.power;
+  if (!radio.ready) { m.auxReady = false; return; }
+  const bool low = digitalRead(LORA_AUX_PIN) == LOW;
+  const bool edge = !m.auxReady || m.auxLow != low;
+  m.observeAux(now, low);
+  if (edge && RelayPowerTest::MODE == RelayPowerTest::Forward) {
+    char line[70];
+    const int n = snprintf(line, sizeof(line), "CSV_RELAY_POWER_AUX,%lu,%u,%u\n",
+        static_cast<unsigned long>(now), RELAY_ID, low ? 0U : 1U);
+    writeTestTrace(line, n, sizeof(line));
+  }
+}
+#endif
+
 void handleRelayBattery(Packet p, int16_t rssi, uint32_t now) {
   if (p.nodeId == RELAY_ID || p.routeLength >= MAX_HOPS || containsRelay(p, RELAY_ID)) {
     ++dropped; return;
@@ -60,10 +97,13 @@ void handle(Packet p, int16_t rssi, uint32_t now) {
                       p.type == Type::Sos ? 300 : RELAY_FORWARD_DELAY_MS + RELAY_FORWARD_JITTER_MS);
   }
   seal(p);
-  if (outgoing.put(p, at)) state = candidate;
+  if (outgoing.put(p, at, now)) state = candidate;
 }
 }  // namespace
 void setup() {
+#ifdef RELAY_POWER_TEST_MODE
+  if (RelayPowerTest::MODE == RelayPowerTest::Forward) Serial.setTxBufferSize(1024);
+#endif
   Serial.begin(115200); randomSeed(esp_random());
 #if defined(REAL_USE_INA219)
   Wire.begin(21, 22); Wire.setTimeOut(25);
@@ -71,15 +111,28 @@ void setup() {
   batteryBoot = nextBootId("real_relay");
   if (!batteryBoot) Serial.println("BATTERY_BOOT_NVS_FAIL: own status disabled; forwarding still active");
   nextBatteryReport = millis() + 2000;
-  Serial.printf("REAL_V2 RELAY R%u: INA219 -> base terminal; battery status every 30s\n", RELAY_ID);
+#ifdef RELAY_POWER_TEST_MODE
+  if (RelayPowerTest::MODE == RelayPowerTest::Rx)
+    Serial.println("RELAY_POWER_RX: forwarding and own radio reports disabled");
+  else
+#endif
+    Serial.printf("REAL_V2 RELAY R%u: INA219 -> base terminal; battery status every 30s\n", RELAY_ID);
 #else
   Serial.printf("REAL_V2 RELAY R%u: GPS one-way; SOS priority; battery sensor not configured\n", RELAY_ID);
 #endif
 }
 void loop() {
+#ifdef RELAY_POWER_TEST_MODE
+  uint32_t now = millis();
+  observeTestAux(now);
+#else
   const uint32_t now = millis();
+#endif
 #if defined(REAL_USE_INA219)
   batteryMonitor.poll(now);
+#endif
+#ifdef RELAY_POWER_TEST_MODE
+  now = millis();
 #endif
   if (!radio.ready && due(now, nextInit)) {
     radio.begin(); nextInit = millis() + 10000;
@@ -87,16 +140,48 @@ void loop() {
   }
   radio.poll(now);
   Packet p; int16_t rssi;
-  for (int budget = 8; budget-- && radio.decoder.pop(p, rssi);) handle(p, rssi, now);
+  for (int budget = 8; budget-- && radio.decoder.pop(p, rssi);) {
+#ifdef RELAY_POWER_TEST_MODE
+    ++batteryMonitor.power.rx;
+    if (p.type == Type::Gps) ++batteryMonitor.power.rxGps;
+    traceTestPacket("RX_DECODED", p, rssi, now, 0);
+    if (RelayPowerTest::MODE == RelayPowerTest::Rx) continue;
+#endif
+    handle(p, rssi, now);
+  }
 #if defined(REAL_USE_INA219)
+#ifdef RELAY_POWER_TEST_MODE
+  if (RelayPowerTest::MODE != RelayPowerTest::Rx)
+#endif
   reportOwnBattery(now);
 #endif
   const Packet *next = outgoing.peek(now);
   if (next) {
     Packet tx = *next;
-    ageRelayStatus(tx, outgoing.selectedAgeMs(now));
-    if (radio.send(tx, now)) outgoing.sent();
+    const uint32_t queuedMs = outgoing.selectedAgeMs(now);
+    ageRelayStatus(tx, queuedMs);
+    if (radio.send(tx, now)) {
+      outgoing.sent();
+#ifdef RELAY_POWER_TEST_MODE
+      auto &m = batteryMonitor.power;
+      if (tx.type == Type::RelayStatus && tx.nodeId == RELAY_ID) {
+        ++m.ownTx;
+      } else {
+        ++m.forwarded;
+        if (tx.type == Type::Gps) {
+          ++m.forwardedGps; m.gpsWaitMs += queuedMs;
+          if (queuedMs > m.gpsMaxWaitMs) m.gpsMaxWaitMs = queuedMs;
+        }
+      }
+      traceTestPacket("TX_UART_QUEUED", tx, UNKNOWN_RSSI, now, queuedMs);
+#endif
+    }
   }
+#ifdef RELAY_POWER_TEST_MODE
+  auto &m = batteryMonitor.power;
+  m.queueOverflow = outgoing.overflows; m.rejected = dropped;
+  m.corrupt = radio.decoder.badFrames; m.txErrors = radio.txErrors;
+#endif
   if (due(now, nextStats)) {
     nextStats = now + 30000; radioStats(radio, outgoing.overflows);
     Serial.printf("CSV_RELAY_STATS,%u,%lu\n", RELAY_ID, static_cast<unsigned long>(dropped));

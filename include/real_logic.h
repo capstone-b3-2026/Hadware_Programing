@@ -54,14 +54,26 @@ class SosButton {
     if (pressed != raw_) { raw_ = pressed; changedAt_ = now; }
     if (pressed != stable_ && now - changedAt_ >= debounce) {
       stable_ = pressed;
-      if (stable_) { pressedAt_ = now; handled_ = false; clear_ = active; }
+      if (stable_) {
+        pressedAt_ = now; handled_ = false; clear_ = active;
+#ifdef PORTABLE_TEST_LOG
+        rawPressAt_ = changedAt_;
+#endif
+      }
     }
     if (stable_ && !handled_ && now - pressedAt_ >= (clear_ ? clearHold : activateHold)) {
       handled_ = true; return clear_ ? -1 : 1;
     }
     return 0;
   }
+#ifdef PORTABLE_TEST_LOG
+  bool pressed() const { return stable_; }
+  uint32_t rawPressAt() const { return rawPressAt_; }
+#endif
  private:
+#ifdef PORTABLE_TEST_LOG
+  uint32_t rawPressAt_ = 0;
+#endif
   bool raw_ = false, stable_ = false, handled_ = false, clear_ = false;
   uint32_t changedAt_ = 0, pressedAt_ = 0;
 };

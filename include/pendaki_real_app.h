@@ -8,6 +8,7 @@
 #include <esp_system.h>
 #include <math.h>
 #include "real_radio.h"
+#include "real_test_route.h"
 #if defined(REAL_USE_INA219)
 #include "ina219_battery.h"
 #endif
@@ -27,6 +28,10 @@ uint8_t batteryPct = UNKNOWN_BATTERY;
 SosState sos;
 #if defined(REAL_USE_INA219)
 RealBattery::Monitor batteryMonitor(Wire);
+#endif
+#ifdef PORTABLE_TEST_LOG
+uint32_t sosPressAt = 0;
+bool sosPressKnown = false;
 #endif
 
 void feedGps() {
@@ -85,9 +90,30 @@ void pollButton(uint32_t now) {
   // Active-low to GND. GPIO34..39 require an EXTERNAL pull-up.
   static SosButton button;
   const bool raw = digitalRead(REAL_SOS_BUTTON_PIN) == LOW;
+#ifdef PORTABLE_TEST_LOG
+  const bool wasPressed = button.pressed();
+#endif
   int action = button.poll(raw, sos.active, now, REAL_SOS_DEBOUNCE_MS,
                            REAL_SOS_PRESS_MS, REAL_SOS_CLEAR_PRESS_MS);
+#ifdef PORTABLE_TEST_LOG
+  if (button.pressed() != wasPressed) {
+    const bool pressed = button.pressed();
+    batteryMonitor.noteSos(pressed ? "SOS_PRESS" : "SOS_RELEASE",
+        pressed ? button.rawPressAt() : now, sos.active, 0, 0, true, button.rawPressAt());
+  }
+  if (action) {
+    const uint32_t oldId = sos.event;
+    changeSos(action > 0, now);
+    if (sos.event != oldId) {
+      sosPressKnown = true;
+      sosPressAt = button.rawPressAt();
+      batteryMonitor.noteSos(sos.active ? "SOS_ACTIVE" : "SOS_CLEAR", now,
+          sos.active, sos.event, 0, true, sosPressAt);
+    }
+  }
+#else
   if (action) changeSos(action > 0, now);
+#endif
 #endif
 #if REAL_BENCH_SOS_COMMANDS
   // Explicit opt-in BENCH ONLY: '!' activate; '~' local clear. Never base ACK.
@@ -142,6 +168,9 @@ void updateDisplay(uint32_t now) {
   if (batteryMonitor.state(now) == GaugeState::Ok)
     display.printf("%.2fV %+.0fmA\n", batteryMonitor.sensor.millivolts / 1000.0,
                    static_cast<double>(batteryMonitor.sensor.currentMa));
+#if REAL_BATTERY_FLASH_LOG
+  display.printf("LOG %s #%u\n", batteryMonitor.logActive() ? "REC" : "IDLE", batteryMonitor.logId());
+#endif
 #endif
   display.display();
 }
@@ -161,6 +190,10 @@ void setup() {
 #else
   Serial.println("WARNING SOS button UNCONFIGURED: set REAL_SOS_BUTTON_PIN after wiring");
 #endif
+  bootId = nextBootId();
+#ifdef PORTABLE_TEST_LOG
+  batteryMonitor.portable.boot = bootId;
+#endif
 #if defined(REAL_USE_INA219)
   batteryMonitor.begin(millis(), "PORTABLE");
 #elif REAL_BATTERY_ADC_PIN >= 0
@@ -168,31 +201,44 @@ void setup() {
 #else
   Serial.println("WARNING battery UNCONFIGURED: CSV battery will be '-' (not 0%)");
 #endif
-  bootId = nextBootId();
   if (!bootId) Serial.println("FATAL boot counter NVS unavailable: radio transmission disabled");
   else {
     Preferences storage;
     if (storage.begin("real_tracker", true)) {
       const bool active = storage.getBool("sos_active", false); storage.end();
-      if (active) sos.change(true, millis());
+      if (active && sos.change(true, millis())) {
+#ifdef PORTABLE_TEST_LOG
+        batteryMonitor.noteSos("SOS_RESTORED", millis(), true, sos.event);
+#endif
+      }
     }
   }
   nextGpsAt = millis() + jitter(1000, 3000);
   Serial.printf("REAL_V2 tracker ID=%d boot=%lu. Unique NODE_ID per portable!\n",
                 NODE_ID, static_cast<unsigned long>(bootId));
+  if (RealTestRoute::REQUIRED_RELAY)
+    Serial.printf("TEST_ROUTE_REQUIRED,R%u; direct base ACK ignored\n", RealTestRoute::REQUIRED_RELAY);
 }
 void loop() {
-  const uint32_t now = millis();
+  uint32_t now = millis();
   feedGps(); pollButton(now); updateBattery(now);
   if (bootId && !radio.ready && due(now, nextInitAt)) {
     radio.begin(); nextInitAt = millis() + 10000;
     if (!radio.ready) Serial.println("RADIO_INIT_FAILED; retry in 10s");
     feedGps();
   }
+#ifdef PORTABLE_TEST_LOG
+  now = millis();
+#endif
   radio.poll(now);
   Packet incoming; int16_t rssi;
   for (int budget = 4; budget-- && radio.decoder.pop(incoming, rssi);) {
+    if (!RealTestRoute::acceptsAck(incoming)) continue;
     if (sos.acknowledge(incoming, NODE_ID, bootId)) {
+#ifdef PORTABLE_TEST_LOG
+      batteryMonitor.noteSos("SOS_ACK", now, sos.active, sos.event,
+          sos.attempt, sosPressKnown, sosPressAt);
+#endif
       Serial.printf("SOS_BASE_ACK event=%lu attempts=%lu elapsed=%lums (NOT operator ACK)\n",
                     static_cast<unsigned long>(sos.event), static_cast<unsigned long>(sos.attempt),
                     static_cast<unsigned long>(now - sos.firstSentAt));
@@ -204,6 +250,10 @@ void loop() {
       const uint32_t retry = sos.attempt < REAL_SOS_FAST_ATTEMPTS ?
           REAL_SOS_RETRY_MS : REAL_SOS_SLOW_RETRY_MS;
       sos.sent(now, retry + jitter(0, 1000));
+#ifdef PORTABLE_TEST_LOG
+      batteryMonitor.noteSos("SOS_TX", now, sos.active, sos.event,
+          sos.attempt, sosPressKnown, sosPressAt);
+#endif
       Serial.printf("SOS_TX event=%lu attempt=%lu active=%u\n",
           static_cast<unsigned long>(sos.event), static_cast<unsigned long>(sos.attempt), sos.active);
     }
@@ -212,6 +262,15 @@ void loop() {
     if (p.sos && !p.attempt) p.attempt = 1;
     if (radio.send(p, now)) {
       ++sequence;
+#ifdef PORTABLE_TEST_LOG
+      auto &g = batteryMonitor.portable.latest;
+      g.available = true;
+      g.packet = p;
+      g.satsAvailable = gps.satellites.isValid() && gps.satellites.age() <= GPS_MAX_FIX_AGE_MS;
+      g.hdopAvailable = gps.hdop.isValid() && gps.hdop.age() <= GPS_MAX_FIX_AGE_MS;
+      if (PORTABLE_TEST_EACH_GPS)
+        batteryMonitor.portable.push("GPS_TX", now, sos.active);
+#endif
       const uint32_t spread = LORA_SEND_INTERVAL_MS * LORA_SEND_JITTER_PERCENT / 100;
       nextGpsAt = now + jitter(LORA_SEND_INTERVAL_MS - spread, LORA_SEND_INTERVAL_MS + spread);
       Serial.printf("GPS_TX seq=%lu valid=%u age=%lu sos=%u (NO ACK)\n",
