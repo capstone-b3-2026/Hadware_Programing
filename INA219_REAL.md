@@ -1,5 +1,10 @@
 # INA219 untuk portable dan relay real
 
+Pencatatan tanpa laptop tersedia sebagai varian terpisah `pendaki_real_ina219_log`
+dan `relay_real_ina219_log`: [panduan rekam otomatis setiap boot dan unduh log USB](BATTERY_LOG.md).
+Varian biasa di dokumen ini tetap memakai counter RAM; varian `_log` menyalin
+catatan sesi ke flash, tanpa memulihkan SOC atau meneruskan integral setelah reboot.
+
 Folder utama: `C:\Users\Ammar\Documents\Capstone_2026\Hadware_capstone`.
 Satu modul INA219 per perangkat, satu baterai Li-ion 1S per perangkat.
 Tidak memakai MAX17048. Varian tanpa sensor tetap tersedia.
